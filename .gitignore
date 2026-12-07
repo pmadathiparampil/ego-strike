@@ -1,0 +1,11 @@
+# Keys and local data never go in this repo
+.env
+*.env
+config.json
+*.csv
+*.csv.gz
+*.pkl
+data/
+cache/
+__pycache__/
+*.pyc
