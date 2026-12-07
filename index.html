@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>EGO STRIKE · Paul Madathiparampil</title>
-<meta name="description" content="EGO STRIKE: a real-time trading research platform with no-lookahead backtesting, a conviction score and a live signal scorecard.">
+<meta name="description" content="EGO STRIKE: a real-time trading research platform with no-lookahead backtesting, a win-probability model, a conviction score and a live signal scorecard.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,500;6..72,600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -190,14 +190,16 @@ html { scroll-behavior: smooth; }
     <p class="lede read">A desktop trading-research platform I designed and built: it streams real-time stock, options, index, futures and crypto data, scans a watchlist for rule-based setups, scores every setup with EGO, a −100 to +100 conviction score, and logs every signal with its context and what price did afterwards, so every rule can be tested against data instead of trusted.</p>
     <div class="links">
       <a class="btn primary" href="#screens">Screenshots</a>
+      <a class="btn" href="https://github.com/pmadathiparampil/ego-strike/tree/main/screener">Code on GitHub</a>
+      <a class="btn" href="#model">The model</a>
       <a class="btn" href="#method">How I test a rule</a>
       <a class="btn" href="https://pmadathiparampil.github.io/">Other projects</a>
     </div>
     <div class="facts">
-      <div><b>~37,000</b><span>lines of Python</span></div>
-      <div><b>104</b><span>modules</span></div>
+      <div><b>~41,000</b><span>lines of Python</span></div>
+      <div><b>113</b><span>modules</span></div>
       <div><b>5</b><span>live data sources</span></div>
-      <div><b>~7,000</b><span>signals backtested</span></div>
+      <div><b>~15,500</b><span>live and backtested signals analyzed</span></div>
       <div><b>~190</b><span>fields logged per signal</span></div>
     </div>
     <div class="scope">
@@ -268,6 +270,35 @@ html { scroll-behavior: smooth; }
   </div>
 </section>
 
+<section id="model">
+  <div class="sec-head">
+    <h2>What the data showed, and the model</h2>
+    <p class="read">Every signal is logged with ~190 fields of context and labeled with what price did from 1 minute to 5 days later. That turns the scanner into a dataset.</p>
+  </div>
+  <div class="tools">
+    <div class="tool">
+      <h3>Trend alignment beat every signal</h3>
+      <p>Across ~15,500 live and backtested signals, whether a signal agreed with the day's trend explained more than which signal it was.</p>
+      <p class="decision">74% vs 29% directional accuracy at 1 hour. Stacking correlated signals added no accuracy, so low-value signal types were removed or demoted and alerting was rebuilt around the strongest setups.</p>
+    </div>
+    <div class="tool">
+      <h3>Win-probability model</h3>
+      <p>A ridge logistic regression written from scratch in NumPy (Newton's method), trained on ~12,400 labeled signals to estimate the odds a signal is up one hour later.</p>
+      <p class="decision">Validated on a time-based holdout: trained on earlier signals, tested on the most recent ones, never a random split.</p>
+    </div>
+    <div class="tool">
+      <h3>Guardrails against fooling myself</h3>
+      <p>A first model must beat a coin flip on unseen signals, and a retrained model replaces the current one only if it beats it on the holdout (champion–challenger).</p>
+      <p class="decision">A leakage feature (a logging-version artifact) was caught and removed. Gradient boosting overfit and was rejected.</p>
+    </div>
+  </div>
+  <div class="answers" style="margin-top:14px">
+    <div class="answer"><span>Holdout AUC</span><b>0.56</b><span class="model ok">on unseen, more recent signals</span></div>
+    <div class="answer"><span>Top vs bottom quintile</span><b>56% vs 44%</b><span class="model ok">1-hour win rate</span></div>
+  </div>
+  <p class="summary read" style="margin-top:12px">A modest edge, and an honest one: in markets, a small advantage that holds up on unseen data is worth more than a large one that only exists in-sample. The model is display-only in the app; it informs, it doesn't trade.</p>
+</section>
+
 <section id="ego">
   <div class="sec-head">
     <h2>EGO: the conviction score</h2>
@@ -321,6 +352,21 @@ html { scroll-behavior: smooth; }
   </div>
 </section>
 
+<section id="code">
+  <div class="sec-head">
+    <h2>Code</h2>
+    <p class="read">Selected modules are public in this repository. They're published to be read: the signal code they plug into is private.</p>
+  </div>
+  <div class="tools">
+    <div class="tool"><h3><a href="https://github.com/pmadathiparampil/ego-strike/blob/main/screener/core/ml.py">core/ml.py</a></h3><p>The win-probability model: ridge logistic regression, AUC, time-based holdout and champion–challenger retraining.</p></div>
+    <div class="tool"><h3><a href="https://github.com/pmadathiparampil/ego-strike/blob/main/screener/core/backtest.py">core/backtest.py</a></h3><p>The no-lookahead replay engine, parallel backtest chunks, slippage-adjusted scoring and summaries.</p></div>
+    <div class="tool"><h3><a href="https://github.com/pmadathiparampil/ego-strike/tree/main/screener/options">options/</a></h3><p>Black-Scholes greeks in NumPy, dealer gamma exposure, zero-gamma level and call/put walls from a raw chain.</p></div>
+    <div class="tool"><h3><a href="https://github.com/pmadathiparampil/ego-strike/tree/main/screener/core">core/ analytics</a></h3><p>Pairs z-scores and GARCH(1,1), volume footprints, cumulative volume delta, the signal scorecard, indicators and the market calendar.</p></div>
+    <div class="tool"><h3><a href="https://github.com/pmadathiparampil/ego-strike/tree/main/screener/data">data/</a></h3><p>A swappable data-provider interface and a demo provider that runs without API keys.</p></div>
+    <div class="tool"><h3>Kept private</h3><p>The EGO scoring rules, signal logic, trained model weights and training data, broker integrations and the desktop UI. Happy to walk through them in an interview.</p></div>
+  </div>
+</section>
+
 <section id="terms">
   <div class="sec-head">
     <h2>Terms used on this page</h2>
@@ -340,7 +386,7 @@ html { scroll-behavior: smooth; }
 <footer id="contact">
   <div class="wrap">
     <h2>About this page</h2>
-    <p class="note">EGO STRIKE is a personal research tool and the source code is private. This page describes what it measures and how it is tested, not the exact rules or weights. Backtest figures are historical and in-sample review numbers are labeled as such; nothing here is a claim of future trading performance or investment advice.</p>
+    <p class="note">EGO STRIKE is a personal research tool. Selected modules are public in this repository; the scoring rules, signal logic, trained weights and broker integrations are private. This page describes what it measures and how it is tested, not the exact rules or weights. Backtest figures are historical and in-sample review numbers are labeled as such; nothing here is a claim of future trading performance or investment advice.</p>
     <p>Email: <span class="mono">pmadathiparampil@gmail.com</span> · <a href="https://www.linkedin.com/in/paul-m-48a9b1269/">LinkedIn</a> · <a href="https://github.com/pmadathiparampil">GitHub</a> · <a href="https://pmadathiparampil.github.io/">All projects</a></p>
   </div>
 </footer>
