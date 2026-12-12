@@ -193,18 +193,19 @@ html { scroll-behavior: smooth; }
       <a class="btn" href="https://github.com/pmadathiparampil/ego-strike/tree/main/screener">Code on GitHub</a>
       <a class="btn" href="#model">The model</a>
       <a class="btn" href="#method">How I test a rule</a>
+      <a class="btn" href="https://github.com/pmadathiparampil/ego-strike/blob/main/FEATURE_AUDIT.md">Feature audit</a>
       <a class="btn" href="https://pmadathiparampil.github.io/">Other projects</a>
     </div>
     <div class="facts">
-      <div><b>~41,000</b><span>lines of Python</span></div>
-      <div><b>113</b><span>modules</span></div>
+      <div><b>~53,000</b><span>lines of Python</span></div>
+      <div><b>~145</b><span>modules</span></div>
       <div><b>5</b><span>live data sources</span></div>
-      <div><b>~15,500</b><span>live and backtested signals analyzed</span></div>
-      <div><b>~190</b><span>fields logged per signal</span></div>
+      <div><b>28,700+</b><span>live and backtested signals studied</span></div>
+      <div><b>~300</b><span>fields logged per signal</span></div>
     </div>
     <div class="scope">
       <p class="scope-main">Built to answer one question honestly: which signals actually work, and when?</p>
-      <p class="scope-sub">Python · pandas · NumPy · PySide6 · pyqtgraph · multiprocessing · Alpaca SIP/OPRA · Charles Schwab · Coinbase · Finnhub · FRED</p>
+      <p class="scope-sub">Python · pandas · NumPy · PySide6 · pyqtgraph · SQLite · multiprocessing · Alpaca SIP/OPRA · Charles Schwab · Coinbase · Finnhub · FRED · SEC EDGAR</p>
     </div>
   </div>
 </header>
@@ -219,7 +220,7 @@ html { scroll-behavior: smooth; }
   <div class="method">
     <div><span class="step">Scan</span><h3>Live scanner</h3><p>Watches 24 tickers across stocks, ETFs, futures, indexes and BTC, ranking setups by EGO and flagging level breaks, zone reactions, breakouts and failed breakouts as they happen.</p></div>
     <div><span class="step">Read</span><h3>Context, not just signals</h3><p>Every ticker gets a day-type read (trend or rotation), a fast "trend now" read built from 1- and 5-minute data, support and resistance zones, and dealer gamma levels from the options chain.</p></div>
-    <div><span class="step">Filter</span><h3>Three-tier alerts</h3><p>Signals are sorted into pop-up, list-only or logged-only, based on their measured hit rates. Two independent level events agreeing outrank any single signal.</p></div>
+    <div><span class="step">Filter</span><h3>Signals earn the screen</h3><p>Only signal types that beat the opposite outcome in both halves of the data are shown; everything else is still logged and re-tested. A hold rule keeps labels from flip-flopping.</p></div>
     <div><span class="step">Learn</span><h3>A scorecard that keeps checking</h3><p>Every signal is scored at 5, 15 and 30 minutes and beyond, split by kind of day and trend, so each rule's record updates as new data comes in.</p></div>
   </div>
 </section>
@@ -253,8 +254,9 @@ html { scroll-behavior: smooth; }
   Coinbase (BTC)               ──┤   (state shipped back with
   Finnhub, FRED (macro)        ──┘    every scan)                    ◄──   live candles + trades
 
-  Separate helper process: Excel workbook builds (COM automation), so Excel can't crash the app
-  Every signal → signals log (~190 fields) → results filled in at 1 min … 5 days → scorecard</div>
+  Priority lane in the window: charts and prices first; alerts, logging and reports wait for a free moment
+  Background processes: the Study, ML retraining, CSV exports and backtest workbooks (low priority)
+  Every signal → SQLite signal log (~300 fields) → results filled in at 1 min … 5 days → the Study</div>
 </section>
 
 <section id="method">
@@ -273,30 +275,30 @@ html { scroll-behavior: smooth; }
 <section id="model">
   <div class="sec-head">
     <h2>What the data showed, and the model</h2>
-    <p class="read">Every signal is logged with ~190 fields of context and labeled with what price did from 1 minute to 5 days later. That turns the scanner into a dataset.</p>
+    <p class="read">Every signal is logged with ~300 fields of context and labeled with what price did from 1 minute to 5 days later. That turns the scanner into a dataset.</p>
   </div>
   <div class="tools">
     <div class="tool">
-      <h3>Trend alignment beat every signal</h3>
-      <p>Across ~15,500 live and backtested signals, whether a signal agreed with the day's trend explained more than which signal it was.</p>
-      <p class="decision">74% vs 29% directional accuracy at 1 hour. Stacking correlated signals added no accuracy, so low-value signal types were removed or demoted and alerting was rebuilt around the strongest setups.</p>
+      <h3>A filter that holds up</h3>
+      <p>Across 17,600+ regular-hours stock signals, the types shown on screen moved one fair target their way before one against far more often than the ones held back.</p>
+      <p class="decision">Shown +14 points vs hidden −2 at 1 hour; on live days, shown signals beat a random entry on the same ticker and day by +11 points. Early theories that didn't survive more data (such as filtering by the day's trend) were dropped.</p>
     </div>
     <div class="tool">
       <h3>Win-probability model</h3>
-      <p>A ridge logistic regression written from scratch in NumPy (Newton's method), trained on ~12,400 labeled signals to estimate the odds a signal is up one hour later.</p>
-      <p class="decision">Validated on a time-based holdout: trained on earlier signals, tested on the most recent ones, never a random split.</p>
+      <p>A ridge logistic regression written from scratch in NumPy (Newton's method), retrained on the growing signal log to estimate the odds a signal pays within an hour.</p>
+      <p class="decision">Walk-forward tested: trained on earlier signals, tested on later ones, never a random split.</p>
     </div>
     <div class="tool">
       <h3>Guardrails against fooling myself</h3>
-      <p>A first model must beat a coin flip on unseen signals, and a retrained model replaces the current one only if it beats it on the holdout (champion–challenger).</p>
+      <p>A retrained model replaces the current one only if it beats it on unseen data (champion–challenger), and its odds reach the screen only after passing two separate test periods.</p>
       <p class="decision">A leakage feature (a logging-version artifact) was caught and removed. Gradient boosting overfit and was rejected.</p>
     </div>
   </div>
   <div class="answers" style="margin-top:14px">
-    <div class="answer"><span>Holdout AUC</span><b>0.56</b><span class="model ok">on unseen, more recent signals</span></div>
-    <div class="answer"><span>Top vs bottom quintile</span><b>56% vs 44%</b><span class="model ok">1-hour win rate</span></div>
+    <div class="answer"><span>5-minute scalp model</span><b>0.57</b><span class="model ok">walk-forward AUC across 5 test windows</span></div>
+    <div class="answer"><span>1-hour model</span><b>0.53</b><span class="model">latest unseen test: below its 0.55 bar, so it stays off screen</span></div>
   </div>
-  <p class="summary read" style="margin-top:12px">A modest edge, and an honest one: in markets, a small advantage that holds up on unseen data is worth more than a large one that only exists in-sample. The model is display-only in the app; it informs, it doesn't trade.</p>
+  <p class="summary read" style="margin-top:12px">Modest, and reported honestly: a small advantage that holds up on unseen data is worth more than a large one that only exists in-sample. The model trains in the background and stays off screen until it earns its place.</p>
 </section>
 
 <section id="ego">
@@ -327,9 +329,9 @@ html { scroll-behavior: smooth; }
       <p class="decision">In profiling, the window's work per scan dropped from 190 ms to 49 ms.</p>
     </div>
     <div class="tool">
-      <h3>Alerts chosen by evidence</h3>
-      <p>Every alert rule was scored on its measured hit rate and sorted into pop-up, list-only or logged-only. Rules that two independent signals confirm get promoted.</p>
-      <p class="decision">Replaying logged sessions, about 1,700 daily alert entries became a few dozen pop-ups; the benched rules scored about 50%, confirming they were noise.</p>
+      <h3>A window that keeps up with the tape</h3>
+      <p>A priority lane puts charts and prices first; trades are processed in time-boxed slices; the signal log moved to SQLite with changed-rows-only writes.</p>
+      <p class="decision">Under a simulated 75,000-trades-per-second flood the longest freeze fell from ~400 ms to under 220 ms; saving the log went from 2.8 s to 3 ms.</p>
     </div>
     <div class="tool">
       <h3>Fast and slow reads kept apart</h3>
