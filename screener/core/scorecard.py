@@ -81,6 +81,8 @@ def load(path: Path, include_backtest=False) -> pd.DataFrame:
         if p.exists():
             try:
                 d = pd.read_csv(p, low_memory=False)
+                from .actions import drop_shadows
+                d = drop_shadows(d).copy()
                 d["origin"] = "backtest" if "backtest" in p.name else "live"
                 frames.append(d)
             except Exception:  # noqa: BLE001

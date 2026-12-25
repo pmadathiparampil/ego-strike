@@ -71,12 +71,17 @@ def bucket(ts: pd.Timestamp, tf: str, tz=ET) -> pd.Timestamp:
         return ts.tz_convert("UTC").floor(f"{n}s")
     et = ts.tz_convert(tz)
     if tf in INTRADAY_MINUTES:
+        # v5.5: done on absolute time, not with .replace() on New York time — on the day clocks fall back, 1:00–1:59
+        # AM happens twice and .replace() raised "Cannot infer dst time from …" (it stopped backtests spanning Nov 1
+        # whenever a 24/7 ticker like BTC/USD had candles in that hour)
         n = INTRADAY_MINUTES[tf]
         if n < 60:
-            et = et.replace(minute=et.minute - et.minute % n, second=0, microsecond=0, nanosecond=0)
+            back = pd.Timedelta(minutes=et.minute % n, seconds=et.second, microseconds=et.microsecond,
+                                nanoseconds=et.nanosecond)
         else:
-            h = n // 60
-            et = et.replace(hour=et.hour - et.hour % h, minute=0, second=0, microsecond=0, nanosecond=0)
+            back = pd.Timedelta(hours=et.hour % (n // 60), minutes=et.minute, seconds=et.second,
+                                microseconds=et.microsecond, nanoseconds=et.nanosecond)
+        return ts.tz_convert("UTC") - back
     elif tf == "1D":
         et = et.normalize()
     elif tf == "1M":
@@ -86,6 +91,16 @@ def bucket(ts: pd.Timestamp, tf: str, tz=ET) -> pd.Timestamp:
     else:
         raise ValueError(f"unknown timeframe {tf}")
     return et.tz_convert("UTC")
+
+
+def et_ts(x, tz=ET) -> pd.Timestamp:
+    """v5.5.1: a stored New York clock time -> a real time, safe on clock-change days. On the fall-back day
+    1:00-1:59 AM happens twice (taken as the first one); on the spring-forward day 2:00-2:59 doesn't exist (moved
+    forward). Plain pd.Timestamp(x, tz=ET) raised "Cannot infer dst time" there and stopped backtest scoring."""
+    t = pd.Timestamp(x)
+    if t.tzinfo is not None:
+        return t.tz_convert(tz)
+    return t.tz_localize(tz, ambiguous=True, nonexistent="shift_forward")
 
 
 def bucket_index(idx: pd.DatetimeIndex, tf: str, tz=ET) -> pd.DatetimeIndex:

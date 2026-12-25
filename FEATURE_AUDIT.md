@@ -3,7 +3,7 @@
 > Every part of the platform, what it does, what it costs to run, and what the data says about it.
 > Signals have to earn their place on screen: nothing here is trusted because it sounds right.
 
-**~53,000 lines of Python · ~145 modules · 6 data sources · ~300 fields logged per signal · 28,700+ signals studied across 55 trading days**
+**6 data sources · ~300 fields logged per signal · 145,000+ labeled signals over 338 trading days · 56 automated studies** (updated for v7, Dec 2026)
 
 **Legend**
 🟢 **Core**: the platform depends on it · 🔵 **Proven**: passed the Study on held-out data · 🟡 **Info**: useful context, not a trade signal · 🔴 **Retired**: failed repeatedly, removed or off screen

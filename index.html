@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>EGO STRIKE · Paul Madathiparampil</title>
+<link rel="icon" type="image/png" href="images/favicon.png">
 <meta name="description" content="EGO STRIKE: a real-time trading research platform with no-lookahead backtesting, a win-probability model, a conviction score and a live signal scorecard.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -168,6 +169,8 @@ html { scroll-behavior: smooth; }
 .eyebrow a { color: var(--muted); }
 .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
 .shot a { display: block; }
+.brand { display: flex; align-items: center; gap: 14px; }
+.brand .logo { width: 56px; height: 56px; border-radius: 12px; flex: none; }
 @media (max-width: 520px) { .shots { grid-template-columns: 1fr; } }
 .shot { margin: 0; background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; overflow: hidden; display: grid; }
 .shot.wide { grid-column: 1 / -1; }
@@ -186,8 +189,8 @@ html { scroll-behavior: smooth; }
 <header class="top">
   <div class="wrap">
     <p class="eyebrow"><a href="https://pmadathiparampil.github.io/">← All projects</a> · Personal project · 2026</p>
-    <h1>EGO STRIKE</h1>
-    <p class="lede read">A desktop trading-research platform I designed and built: it streams real-time stock, options, index, futures and crypto data, scans a watchlist for rule-based setups, scores every setup with EGO, a −100 to +100 conviction score, and logs every signal with its context and what price did afterwards, so every rule can be tested against data instead of trusted.</p>
+    <h1 class="brand"><img src="images/logo.png" alt="" class="logo">EGO STRIKE</h1>
+    <p class="lede read">It started as my own Bloomberg-style screen: charts to watch while I traded from my phone. It grew into a desktop trading-research platform that streams real-time stock, options, index, futures and crypto data, scans a watchlist for rule-based setups, scores every setup with EGO, a proprietary −100 to +100 conviction score, and logs every signal with its context and what price did afterwards, so every rule can be tested against data instead of trusted.</p>
     <div class="links">
       <a class="btn primary" href="#screens">Screenshots</a>
       <a class="btn" href="https://github.com/pmadathiparampil/ego-strike/tree/main/screener">Code on GitHub</a>
@@ -197,15 +200,15 @@ html { scroll-behavior: smooth; }
       <a class="btn" href="https://pmadathiparampil.github.io/">Other projects</a>
     </div>
     <div class="facts">
-      <div><b>~53,000</b><span>lines of Python</span></div>
-      <div><b>~145</b><span>modules</span></div>
-      <div><b>5</b><span>live data sources</span></div>
-      <div><b>28,700+</b><span>live and backtested signals studied</span></div>
+      <div><b>145,000+</b><span>labeled signals studied</span></div>
+      <div><b>338</b><span>trading days of history</span></div>
+      <div><b>6</b><span>data sources</span></div>
       <div><b>~300</b><span>fields logged per signal</span></div>
+      <div><b>56</b><span>automated studies</span></div>
     </div>
     <div class="scope">
       <p class="scope-main">Built to answer one question honestly: which signals actually work, and when?</p>
-      <p class="scope-sub">Python · pandas · NumPy · PySide6 · pyqtgraph · SQLite · multiprocessing · Alpaca SIP/OPRA · Charles Schwab · Coinbase · Finnhub · FRED · SEC EDGAR</p>
+      <p class="scope-sub">Python · pandas · NumPy · scikit-learn · PySide6 · pyqtgraph · SQLite · multiprocessing · Claude API · Telegram Bot API · Alpaca SIP/OPRA · Charles Schwab · Coinbase · Finnhub · FRED · SEC EDGAR</p>
     </div>
   </div>
 </header>
@@ -228,15 +231,18 @@ html { scroll-behavior: smooth; }
 <section id="screens">
   <div class="sec-head">
     <h2>Screenshots</h2>
-    <p class="read">From the live app after the close on December 2, 2026. Click any screenshot to open it full size.</p>
+    <p class="read">From the live app on December 24, 2026 (v7). Click any screenshot to open it full size.</p>
   </div>
   <div class="shots">
-    <figure class="shot wide"><a href="images/main-window.png" target="_blank" rel="noopener"><img src="images/main-window.png" alt="Main window: scanner, charts and options panel" loading="lazy" onerror="this.closest('figure').classList.add('missing')"></a><figcaption><b>Main window.</b> The scanner lists each ticker's current setup with its stretch and momentum; two charts show channels, zones, key levels and the live price; the right panel holds the live flow read, gamma and unusual options activity. Benched signals appear in the alert list marked (quiet).</figcaption></figure>
-    <figure class="shot"><a href="images/analyze.png" target="_blank" rel="noopener"><img src="images/analyze.png" alt="Analyze window for NVDA" loading="lazy" onerror="this.closest('figure').classList.add('missing')"></a><figcaption><b>Analyze.</b> The fast “Now (1–5 min)” read kept apart from the slower bigger picture, the kind of day for the market and the ticker, the recommended action with its evidence votes, and the parts behind EGO.</figcaption></figure>
-    <figure class="shot"><a href="images/trend-mode.png" target="_blank" rel="noopener"><img src="images/trend-mode.png" alt="Scanner in trend mode" loading="lazy" onerror="this.closest('figure').classList.add('missing')"></a><figcaption><b>Trend mode.</b> The scanner switches to a day-timeframe read: a trend score per ticker, AVOID and EXIT LONGS flags with the reason (downtrend, lost the 21 EMA), and automatic channel detection on the charts.</figcaption></figure>
-    <figure class="shot"><a href="images/order-flow.png" target="_blank" rel="noopener"><img src="images/order-flow.png" alt="Order Flow window" loading="lazy" onerror="this.closest('figure').classList.add('missing')"></a><figcaption><b>Order Flow.</b> Session cumulative volume delta, stock- and options-tape reads over 5 and 15 minutes, the order book, the live tape and a flow map of buying and selling by price.</figcaption></figure>
-    <figure class="shot"><a href="images/market-regime.png" target="_blank" rel="noopener"><img src="images/market-regime.png" alt="Market regime explainer" loading="lazy" onerror="this.closest('figure').classList.add('missing')"></a><figcaption><b>Market regime.</b> A plain-language read of the month, week and day (here: Bear · bounce week · normal day), what would change it, what tended to work in that regime in backtests, and volatility bands from the VIX.</figcaption></figure>
-    <figure class="shot wide"><a href="images/macro.png" target="_blank" rel="noopener"><img src="images/macro.png" alt="Macro window" loading="lazy" onerror="this.closest('figure').classList.add('missing')"></a><figcaption><b>Macro.</b> Bonds, rates and credit today, over four weeks and over months, what it means, and which tickers are most rate-sensitive. Watch-only: it never changes a signal, but it's logged with every one so the backtests can test whether it matters.</figcaption></figure>
+    <figure class="shot wide"><a href="images/gamma-analysis.png" target="_blank" rel="noopener"><img src="images/gamma-analysis.png" alt="Main window with the gamma analysis panel" loading="lazy" onerror="this.closest('figure').classList.add('missing')"></a><figcaption><b>Dealer positioning.</b> SPY's 1-minute chart with the footprint, next to gamma by strike from the raw option chain: call and put walls, the zero-gamma flip, the squeeze zone price is in, the magnet it's drifting toward, and how vanna and charm push dealers into the close.</figcaption></figure>
+    <figure class="shot wide"><a href="images/main-window.png" target="_blank" rel="noopener"><img src="images/main-window.png" alt="Main window: scanner, chart and options flow" loading="lazy" onerror="this.closest('figure').classList.add('missing')"></a><figcaption><b>Main window.</b> The scanner with each ticker's play, change, momentum and stretch; the chart with gamma levels (absolute gamma, vol trigger, max pain) marked on it; live flow reads and unusual options activity on the right.</figcaption></figure>
+    <figure class="shot"><a href="images/multi-window.png" target="_blank" rel="noopener"><img src="images/multi-window.png" alt="Extra chart and scanner windows" loading="lazy" onerror="this.closest('figure').classList.add('missing')"></a><figcaption><b>A terminal, not a single window.</b> Extra windows for side-by-side charts (here the morning SPY / QQQ / SMH layout) and a research scanner with gamma regime, RSI, Hurst exponent, efficiency ratio, cumulative delta and expected move per ticker.</figcaption></figure>
+    <figure class="shot"><a href="images/analysis-order-flow.png" target="_blank" rel="noopener"><img src="images/analysis-order-flow.png" alt="Analysis and Order Flow windows" loading="lazy" onerror="this.closest('figure').classList.add('missing')"></a><figcaption><b>Analysis and order flow.</b> A rule-based read of the chart now (1–5 min) kept apart from the bigger picture, with the recommended action and its evidence; the order-flow window with session delta, stock and options tape and a flow map.</figcaption></figure>
+    <figure class="shot"><a href="images/current-signal-log.png" target="_blank" rel="noopener"><img src="images/current-signal-log.png" alt="Current pressure read and the signal log" loading="lazy" onerror="this.closest('figure').classList.add('missing')"></a><figcaption><b>Pressure read and signal log.</b> Who's in control right now, which way the path is easier and why (levels, absorption events), next to the signal log, where every alert is recorded with its outcome at 5 minutes, 15 minutes, 1 hour and 1 day.</figcaption></figure>
+    <figure class="shot"><a href="images/macro-vix.png" target="_blank" rel="noopener"><img src="images/macro-vix.png" alt="Macro, VIX term structure and market light" loading="lazy" onerror="this.closest('figure').classList.add('missing')"></a><figcaption><b>Macro, volatility and the market light.</b> Bonds, rates and credit today and over weeks and months; the VIX term structure and market internals; the market light's state. All watch-only, logged with every signal so the backtests can test whether they matter.</figcaption></figure>
+    <figure class="shot"><a href="images/backtest.png" target="_blank" rel="noopener"><img src="images/backtest.png" alt="Backtest window" loading="lazy" onerror="this.closest('figure').classList.add('missing')"></a><figcaption><b>Backtest.</b> Replays past minute data through the same scanner and signal code the live app runs, with trading costs, and compares rule versions side by side at 1 minute to 1 day.</figcaption></figure>
+    <figure class="shot"><a href="images/ml-model.png" target="_blank" rel="noopener"><img src="images/ml-model.png" alt="ML model report" loading="lazy" onerror="this.closest('figure').classList.add('missing')"></a><figcaption><b>The model, held to a bar.</b> The win-probability model's report: champion vs the logistic and gradient-boosted-tree challengers on unseen signals, and the promotion bar it still has to clear before its odds show on screen.</figcaption></figure>
+    <figure class="shot"><a href="images/premarket-report.png" target="_blank" rel="noopener"><img src="images/premarket-report.png" alt="Pre-market report in Word" loading="lazy" onerror="this.closest('figure').classList.add('missing')"></a><figcaption><b>Pre-market report.</b> Generated every morning from live data: the dealer map for each index (where price is pulled to and pushed away from, vanna and charm drift), key levels, and the day's setup.</figcaption></figure>
   </div>
 </section>
 
@@ -280,25 +286,32 @@ html { scroll-behavior: smooth; }
   <div class="tools">
     <div class="tool">
       <h3>A filter that holds up</h3>
-      <p>Across 17,600+ regular-hours stock signals, the types shown on screen moved one fair target their way before one against far more often than the ones held back.</p>
+      <p>Signal types are shown only if they hold up in both halves of the data. In the early 17,600-signal test, the shown types moved one fair target their way before one against far more often than the ones held back; the record now spans 145,000+ signals, with live signals checked against the backtester's for the same days.</p>
       <p class="decision">Shown +14 points vs hidden −2 at 1 hour; on live days, shown signals beat a random entry on the same ticker and day by +11 points. Early theories that didn't survive more data (such as filtering by the day's trend) were dropped.</p>
     </div>
     <div class="tool">
       <h3>Win-probability model</h3>
       <p>A ridge logistic regression written from scratch in NumPy (Newton's method), retrained on the growing signal log to estimate the odds a signal pays within an hour.</p>
-      <p class="decision">Walk-forward tested: trained on earlier signals, tested on later ones, never a random split.</p>
+      <p class="decision">Walk-forward tested: trained on earlier signals, tested on later ones, never a random split. Latest: AUC 0.587 on 16,000+ unseen signals; the top fifth paid 43% vs 27% for the bottom fifth.</p>
     </div>
     <div class="tool">
       <h3>Guardrails against fooling myself</h3>
       <p>A retrained model replaces the current one only if it beats it on unseen data (champion–challenger), and its odds reach the screen only after passing two separate test periods.</p>
-      <p class="decision">A leakage feature (a logging-version artifact) was caught and removed. Gradient boosting overfit and was rejected.</p>
+      <p class="decision">A leakage feature (a logging-version artifact) was caught and removed. A scikit-learn gradient-boosted-tree challenger now competes on every retrain and takes over only by winning in both halves of the unseen data; so far it hasn't (0.574 vs 0.587).</p>
     </div>
   </div>
   <div class="answers" style="margin-top:14px">
     <div class="answer"><span>5-minute scalp model</span><b>0.57</b><span class="model ok">walk-forward AUC across 5 test windows</span></div>
-    <div class="answer"><span>1-hour model</span><b>0.53</b><span class="model">latest unseen test: below its 0.55 bar, so it stays off screen</span></div>
+    <div class="answer"><span>1-hour model</span><b>0.587</b><span class="model">latest unseen test: past its 0.55 bar; needs a second separate period before its odds reach the screen</span></div>
   </div>
   <p class="summary read" style="margin-top:12px">Modest, and reported honestly: a small advantage that holds up on unseen data is worth more than a large one that only exists in-sample. The model trains in the background and stays off screen until it earns its place.</p>
+</section>
+
+<section id="phone">
+  <div class="sec-head">
+    <h2>Alerts on my phone, a second opinion on demand</h2>
+    <p class="read">A Telegram bot sends important alerts and takes commands, or plain English, to change settings. A Claude API read of the day runs only when I press the button, with per-request cost tracking and a monthly cap. Pre-market and close reports are generated every day.</p>
+  </div>
 </section>
 
 <section id="ego">

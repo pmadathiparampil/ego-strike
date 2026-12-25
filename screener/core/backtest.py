@@ -18,7 +18,7 @@ from __future__ import annotations
 import os
 import pickle
 import time
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, as_completed, wait
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -44,6 +44,9 @@ class Settings:
     end: pd.Timestamp                   # last trading day replayed
     step_min: int = 5
     slippage_bp: float = 3.0            # per side
+    cost_contract: float = 0.0          # v6.1.3: $ per option contract, round trip (0 = use slippage_bp)
+    tape: bool = False                  # v6.3: also download the trade tape (5-second buckets) and replay it
+    delta: float = 0.5                  # v6.1.3: the contract's delta, to turn $ per contract into a % of price
     horizons: list = field(default_factory=lambda: ["1m", "5m", "15m", "1h", "4h", "1d", "5d"])
     trend_horizon: str = "swing"
     windows: list = field(default_factory=list)   # v3.2: [] = all day; "morning" (9:30–11:30) / "last" (3–4pm)
@@ -124,7 +127,10 @@ def download(provider, symbols, start, end, data_dir: Path, progress=None, log=N
     end_ts = pd.Timestamp(end).tz_localize(ET) + pd.Timedelta(days=12)        # room to score 5d after the end
     end_ts = min(end_ts, pd.Timestamp.now(tz=ET))
     jobs = [(s, tf) for s in symbols for tf in SCANNER_TFS] + [(s, tf) for s in extra for tf in MACRO_TFS]
+    stop_file = (getattr(download, "_stop", None) or "")
     for i, (s, tf) in enumerate(jobs):
+        if stop_file and os.path.exists(stop_file):           # v5.7: Stop works while downloading too
+            raise RuntimeError("stopped by you (finished weeks are kept: Run again to continue)")
         need_from = pd.Timestamp(start).tz_localize(ET) - pd.Timedelta(days=WARMUP_DAYS[tf])
         p = cache_path(data_dir, s, tf)
         df = None
@@ -268,6 +274,17 @@ MIXED_UNTIL = 700     # 11:40 ET
 WINDOWS = {"morning": (570, 690), "last": (900, 960)}     # ET minutes: 9:30–11:30, 3:00–4:00
 
 
+def _custom_window(w) -> tuple[int, int]:
+    """v6.1.3: a custom window written 'HH:MM-HH:MM' (ET), e.g. '10:00-13:30'. Bad text = no window."""
+    try:
+        a, b = str(w).split("-")
+        lo = int(a.split(":")[0]) * 60 + int(a.split(":")[1])
+        hi = int(b.split(":")[0]) * 60 + int(b.split(":")[1])
+        return (lo, hi) if 570 <= lo < hi <= 960 else (0, 0)
+    except Exception:  # noqa: BLE001
+        return (0, 0)
+
+
 def _steps(day, step_min, windows=()):
     """Replay times for one trading day (regular hours): 9:35, 9:40, … the close.
     v3.2 windows: only the chosen windows are scanned (every step_min; "mixed" = every 5 min inside them)."""
@@ -278,7 +295,7 @@ def _steps(day, step_min, windows=()):
         for t in base:
             mm = t.hour * 60 + t.minute
             for w in windows:
-                lo, hi = WINDOWS.get(w, (0, 0))
+                lo, hi = WINDOWS.get(w) or _custom_window(w)
                 hi = min(hi, cm)
                 if lo < mm <= hi:
                     keep.append(t)
@@ -363,14 +380,43 @@ class _Alerts:
                                   r, None)
 
 
+def _throttled(fn, every=1.0):
+    """v6.3.5: call fn at most once a second (progress lines)."""
+    last = [0.0]
+
+    def g(*a, **k):
+        now = time.time()
+        if now - last[0] >= every:
+            last[0] = now
+            fn(*a, **k)
+    return g
+
+
+def _prog_write(path, done, total):
+    if not path:
+        return
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(f"{done} {total}")
+        os.replace(tmp, path)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def run_chunk(data_dir, symbols, context_syms, groups, cfg, days, horizons, step_min, trend_horizon,
-              compare=True, stop_file=None, macro_syms=()):
+              compare=True, stop_file=None, macro_syms=(), prog_file=None):
     """Replay a run of trading days in one worker process. Returns the logged signals (not yet scored).
     compare: also log the buy/sell actions the baseline (v12.3: without the v3 filters) would have given at the same moments."""
     from . import scanner
     from . import macro as macro_mod
     data = _trim(load(data_dir, list(symbols) + list(context_syms), extra=macro_syms), days)
     hub = ReplayHub(data)
+    tape_view = None
+    if cfg.get("bt_tape") and (Path(data_dir) / "tape").exists():   # v6.3: tape history (5-second buckets)
+        from . import tape_hist as _TH
+        tape_view = _TH.TapeView(Path(data_dir) / "tape")
+        hub.flow_buckets = tape_view
     macro_t = None
     cfg = dict(cfg, _options_fn=None, zone_refresh_s=0)
     from . import market as _mk                     # v3.9: previous-close VIX term structure (vix_ts_d), no live
@@ -379,7 +425,7 @@ def run_chunk(data_dir, symbols, context_syms, groups, cfg, days, horizons, step
     from . import plan as _pl
     _pl.CRYPTO_15M_VOTE = bool(cfg.get("crypto_15m_vote", False))
     log = _mem_log(horizons)
-    old = _mem_log(horizons) if compare else None
+    olds = {nm: _mem_log(horizons) for nm in act_base.SHADOWS} if compare else {}   # v6.1: one log per rule set
     alerts = _Alerts(cfg)
     from .v35 import ArmedTracker                  # v3.5: armed setups, triggered on 1-minute closes
     armed = ArmedTracker() if cfg.get("armed_alerts", True) else None
@@ -408,143 +454,187 @@ def run_chunk(data_dir, symbols, context_syms, groups, cfg, days, horizons, step
     n = 0
     errors: dict = {}
     try:
+        plans = {}                                            # v6.3.5: every day's moments first, for progress
+        for d in days:
+            ss = (_steps(d, step_min, tuple(cfg.get("bt_windows") or ()))
+                  if (has_stocks and cal.is_trading_day(d)) else [])
+            plans[d] = (ss, sorted(set(ss) | (set(_crypto_steps(d, step_min)) if has_crypto else set())))
+        p_total, p_done, p_t = max(1, sum(len(v[1]) for v in plans.values())), 0, 0.0
+        _prog_write(prog_file, 0, p_total)
         for d in days:
             if stop_file and os.path.exists(stop_file):
                 break
-            stock_steps = (_steps(d, step_min, tuple(cfg.get("bt_windows") or ()))
-                           if (has_stocks and cal.is_trading_day(d)) else [])
+            stock_steps, plan = plans[d]
             in_rth = set(stock_steps)
-            plan = sorted(set(stock_steps) | (set(_crypto_steps(d, step_min)) if has_crypto else set()))
-            for t in plan:
-                tu = t.tz_convert("UTC")
-                clock.set_sim(tu)
-                hub.at(tu)
-                if macro_syms and (macro_t is None or tu - macro_t >= pd.Timedelta(minutes=15)):
-                    try:
-                        macro_mod.CURRENT = macro_mod.compute(hub, [])     # watch-only, logged with signals
-                    except Exception:  # noqa: BLE001
-                        macro_mod.CURRENT = macro_mod.MacroRead()
-                    macro_t = tu
-                rows = scanner.compute_all(hub, groups if t in in_rth else crypto_groups, cfg)
-                mine = [r for r in rows if r.symbol in keep]
-                for r in mine:
-                    for note in r.notes:
-                        if note.startswith(("error", "action error")):
-                            errors[note[:120]] = errors.get(note[:120], 0) + 1
-                for r in mine:                            # v3.7.2: today / week / month for the log
-                    try:
-                        _plb.trend_context(hub, r.symbol)
+            for k_step, t in enumerate(plan):
+                p_done += 1
+                if prog_file and time.time() - p_t >= 1.0:
+                    p_t = time.time()
+                    _prog_write(prog_file, p_done, p_total)
+                if stop_file and k_step % 30 == 29 and os.path.exists(stop_file):
+                    break                                     # v5.7: Stop is checked every ~30 steps, not per day
+                try:                                          # v5.5.1: one bad moment is skipped, not fatal
+                    tu = t.tz_convert("UTC")
+                    clock.set_sim(tu)
+                    hub.at(tu)
+                    if tape_view is not None:
+                        tape_view.t = tu
+                    if macro_syms and (macro_t is None or tu - macro_t >= pd.Timedelta(minutes=15)):
+                        try:
+                            macro_mod.CURRENT = macro_mod.compute(hub, [])     # watch-only, logged with signals
+                        except Exception:  # noqa: BLE001
+                            macro_mod.CURRENT = macro_mod.MacroRead()
+                        macro_t = tu
+                    rows = scanner.compute_all(hub, groups if t in in_rth else crypto_groups, cfg)
+                    mine = [r for r in rows if r.symbol in keep]
+                    for r in mine:
+                        for note in r.notes:
+                            if note.startswith(("error", "action error")):
+                                errors[note[:120]] = errors.get(note[:120], 0) + 1
+                    for r in mine:                            # v3.7.2: today / week / month for the log
+                        try:
+                            _plb.trend_context(hub, r.symbol)
+                        except Exception:  # noqa: BLE001
+                            pass
+                    try:                                         # v6.2: heat from candles (no tape / options in backtests)
+                        from . import heat as _heat
+                        _heat.apply(mine, hub, None, now=t.tz_convert('UTC').timestamp() if t.tzinfo else t.timestamp())
                     except Exception:  # noqa: BLE001
                         pass
-                log.consider(mine, hub, trend_horizon, None)
-                alerts.check(mine, log)
-                # v3.7.2: zone book events (held / broken / retest failed / reclaimed / forming), graded as live
-                try:
-                    by = {r.symbol: r for r in mine}
-                    for e in _Zb.BOOK.pop():
-                        rr_ = by.get(e["symbol"])
-                        if rr_ is None or e["stage"] == "entering":
-                            continue
-                        g_, why_ = _Zb.grade_event(hub, rr_, e) if e["stage"] in ("held", "retest_failed") \
-                            else ("", [])
-                        k0 = len(log.rows)
-                        log.log_alert(dict(time=t, symbol=e["symbol"], kind="zone", side=int(e.get("side") or 0),
-                                           text=e["text"], stage=e["stage"], price=e.get("price"),
-                                           stop=e.get("stop", np.nan), target=e.get("target", np.nan)), rr_, None)
-                        for row_ in log.rows[k0:]:
-                            row_["confidence"] = g_
-                            row_["stage"] = e["stage"]
-                            row_["followup"] = "; ".join(why_)[:200]
-                except Exception as ex:  # noqa: BLE001
-                    errors[f"zones: {ex}"[:120]] = errors.get(f"zones: {ex}"[:120], 0) + 1
-                try:                                          # v3.9: breakouts (forming / held / failed)
-                    from . import breakouts as _BOb
-                    for e in _BOb.TRACK.pop():
-                        rr_ = by.get(e["symbol"])
-                        if rr_ is None:
-                            continue
-                        k0 = len(log.rows)
-                        log.log_alert(dict(time=t, symbol=e["symbol"], kind="breakout",
-                                           side=int(e.get("side") or 0), text=e["text"], stage=e["stage"],
-                                           price=e.get("price"), stop=e.get("stop", np.nan),
-                                           target=e.get("target", np.nan)), rr_, None)
-                        for row_ in log.rows[k0:]:
-                            row_["confidence"] = e.get("grade", "")
-                            row_["stage"] = e["stage"]
-                            row_["followup"] = "; ".join(e.get("why") or [])[:200]
-                except Exception as ex:  # noqa: BLE001
-                    errors[f"breakouts: {ex}"[:120]] = errors.get(f"breakouts: {ex}"[:120], 0) + 1
-                try:                                          # v4.4: rising leaders and prior-day level approaches
-                    for rr_ in by.values():
-                        for e in getattr(rr_, "v44_events", None) or []:
-                            log.log_alert(dict(time=t, symbol=rr_.symbol, kind=e["kind"], text=e["text"],
-                                               side=int(e.get("side") or 0), price=e.get("price"),
-                                               stop=e.get("stop", np.nan), target=e.get("target", np.nan),
-                                               hold_min=e.get("hold_min"), level_name=e.get("level", ""),
-                                               level_price=e.get("level_price", np.nan)), rr_, None)
-                except Exception as ex:  # noqa: BLE001
-                    errors[f"v4.4: {ex}"[:120]] = errors.get(f"v4.4: {ex}"[:120], 0) + 1
-                # v3.7.2: recommended action, logged when its lean / grade changes (≥ 15 min apart)
-                try:
-                    for r in mine:
-                        p_ = _plb.recommend(hub, r)
-                        if not p_:
-                            continue
-                        key_ = (p_["lean"], p_["grade"])
-                        prev_ = plan_last.get(r.symbol)
-                        if prev_ is not None and (prev_[0] == key_ or (tu - prev_[1]).total_seconds() < 900):
-                            continue
-                        plan_last[r.symbol] = (key_, tu)
-                        if prev_ is None:
-                            continue
-                        log._add(ts=t, symbol=r.symbol, asset="crypto" if "/" in r.symbol else "stock",
-                                 mode="intraday", source="plan", signal=f"PLAN {p_['lean_txt']} ·{p_['grade']}"[:80],
-                                 side=int(p_["lean"]), confidence=p_["grade"], entry=r.last,
-                                 action=p_["play"][:200], **log._context(r, "intraday", None))
-                except Exception as ex:  # noqa: BLE001
-                    errors[f"plan: {ex}"[:120]] = errors.get(f"plan: {ex}"[:120], 0) + 1
-                if armed is not None:
+                    log.consider(mine, hub, trend_horizon, None)
+                    alerts.check(mine, log)
+                    # v3.7.2: zone book events (held / broken / retest failed / reclaimed / forming), graded as live
                     try:
-                        closes, c5s = {}, {}
-                        for r in mine:
-                            s1 = hub.get(r.symbol, "1m")
-                            if s1 is not None and len(s1.df) >= 4:
-                                closes[r.symbol] = s1.df["close"].iloc[-4:].tolist()
-                            s5 = hub.get(r.symbol, "5m")             # v3.7.2: last completed 5-minute close
-                            if s5 is not None and len(s5.df) >= 2:
-                                c5s[r.symbol] = float(s5.df["close"].iloc[-2])
-                        for e in armed.update(mine, closes, tu.timestamp(), None, c5s):
-                            key = (e["symbol"], e["name"])
-                            if e["stage"] == "triggered":
-                                rr_ = next((x for x in mine if x.symbol == e["symbol"]), None)
-                                row = log._add(ts=t, symbol=e["symbol"], asset="crypto" if "/" in e["symbol"]
-                                               else "stock", mode="intraday", source="alert",
-                                               signal=f"⚡ crossing {e['name']}", side=int(e["side"]),
-                                               confidence="", entry=e["price"],
-                                               **{**(log._context(rr_, "intraday", None) if rr_ is not None
-                                                     else {}), "stage": "triggered", "ego": round(e["ego"], 1)})
-                                trig_rows[key] = row
-                            elif e["stage"] in ("confirmed", "failed") and key in trig_rows:
-                                trig_rows.pop(key)["stage"] = e["stage"]
+                        by = {r.symbol: r for r in mine}
+                        for e in _Zb.BOOK.pop():
+                            rr_ = by.get(e["symbol"])
+                            if rr_ is None or e["stage"] == "entering":
+                                continue
+                            g_, why_ = _Zb.grade_event(hub, rr_, e) if e["stage"] in ("held", "retest_failed") \
+                                else ("", [])
+                            k0 = len(log.rows)
+                            log.log_alert(dict(time=t, symbol=e["symbol"], kind="zone", side=int(e.get("side") or 0),
+                                               text=e["text"], stage=e["stage"], price=e.get("price"),
+                                               stop=e.get("stop", np.nan), target=e.get("target", np.nan)), rr_, None)
+                            for row_ in log.rows[k0:]:
+                                row_["confidence"] = g_
+                                row_["stage"] = e["stage"]
+                                row_["followup"] = "; ".join(why_)[:200]
                     except Exception as ex:  # noqa: BLE001
-                        errors[f"armed: {ex}"[:120]] = errors.get(f"armed: {ex}"[:120], 0) + 1
-                if old is not None:                      # same moment, old rules (actions only)
-                    for r in mine:
-                        had_old = r.act_i_old is not None
-                        r.act_i, r.act_i_old = r.act_i_old or r.act_i, r.act_i
-                        r.late, r.late_old = (r.late_old if had_old else r.late), r.late
-                    k0 = len(old.rows)
-                    old.consider(mine, hub, trend_horizon, None)
-                    for row in old.rows[k0:]:
-                        row["logic"] = act_base.BASELINE
-                        for c in ("squeeze", "base_bars", "tests", "higher_lows", "base_buy_pct", "vol_dryup",
-                                  "bo_vol"):
-                            row[c] = np.nan
+                        errors[f"zones: {ex}"[:120]] = errors.get(f"zones: {ex}"[:120], 0) + 1
+                    try:                                          # v3.9: breakouts (forming / held / failed)
+                        from . import breakouts as _BOb
+                        for e in _BOb.TRACK.pop():
+                            rr_ = by.get(e["symbol"])
+                            if rr_ is None:
+                                continue
+                            k0 = len(log.rows)
+                            log.log_alert(dict(time=t, symbol=e["symbol"], kind="breakout",
+                                               side=int(e.get("side") or 0), text=e["text"], stage=e["stage"],
+                                               price=e.get("price"), stop=e.get("stop", np.nan),
+                                               target=e.get("target", np.nan)), rr_, None)
+                            for row_ in log.rows[k0:]:
+                                row_["confidence"] = e.get("grade", "")
+                                row_["stage"] = e["stage"]
+                                row_["followup"] = "; ".join(e.get("why") or [])[:200]
+                    except Exception as ex:  # noqa: BLE001
+                        errors[f"breakouts: {ex}"[:120]] = errors.get(f"breakouts: {ex}"[:120], 0) + 1
+                    try:                                          # v4.4: rising leaders and prior-day level approaches
+                        for rr_ in by.values():
+                            for e in getattr(rr_, "v44_events", None) or []:
+                                log.log_alert(dict(time=t, symbol=rr_.symbol, kind=e["kind"], text=e["text"],
+                                                   side=int(e.get("side") or 0), price=e.get("price"),
+                                                   stop=e.get("stop", np.nan), target=e.get("target", np.nan),
+                                                   hold_min=e.get("hold_min"), level_name=e.get("level", ""),
+                                                   level_price=e.get("level_price", np.nan)), rr_, None)
+                    except Exception as ex:  # noqa: BLE001
+                        errors[f"v4.4: {ex}"[:120]] = errors.get(f"v4.4: {ex}"[:120], 0) + 1
+                    try:                                          # v5.5: BOUNCE ✓ / REJECT ✓
+                        for rr_ in by.values():
+                            for e in getattr(rr_, "v55_events", None) or []:
+                                k0 = len(log.rows)
+                                log.log_alert(dict(time=t, symbol=rr_.symbol, kind=e["kind"], text=e["text"],
+                                                   side=int(e.get("side") or 0), price=e.get("price"),
+                                                   stop=e.get("stop", np.nan), target=e.get("target", np.nan),
+                                                   hold_min=e.get("hold_min"), level_name=e.get("level", ""),
+                                                   level_price=e.get("level_price", np.nan)), rr_, None)
+                                for row_ in log.rows[k0:]:
+                                    row_["confidence"] = "High" if e.get("score", 0) >= 4 else "Medium"
+                    except Exception as ex:  # noqa: BLE001
+                        errors[f"v5.5: {ex}"[:120]] = errors.get(f"v5.5: {ex}"[:120], 0) + 1
+                    # v3.7.2: recommended action, logged when its lean / grade changes (≥ 15 min apart)
+                    try:
+                        for r in mine:
+                            p_ = _plb.recommend(hub, r)
+                            if not p_:
+                                continue
+                            key_ = (p_["lean"], p_["grade"])
+                            prev_ = plan_last.get(r.symbol)
+                            if prev_ is not None and (prev_[0] == key_ or (tu - prev_[1]).total_seconds() < 900):
+                                continue
+                            plan_last[r.symbol] = (key_, tu)
+                            if prev_ is None and not int(p_["lean"] or 0):
+                                continue                          # v6.4: a leaning first read is logged too
+                            log._add(ts=t, symbol=r.symbol, asset="crypto" if "/" in r.symbol else "stock",
+                                     mode="intraday", source="plan", signal=f"PLAN {p_['lean_txt']} ·{p_['grade']}"[:80],
+                                     side=int(p_["lean"]), confidence=p_["grade"], entry=r.last,
+                                     action=p_["play"][:200], **log._context(r, "intraday", None))
+                    except Exception as ex:  # noqa: BLE001
+                        errors[f"plan: {ex}"[:120]] = errors.get(f"plan: {ex}"[:120], 0) + 1
+                    if armed is not None:
+                        try:
+                            closes, c5s = {}, {}
+                            for r in mine:
+                                s1 = hub.get(r.symbol, "1m")
+                                if s1 is not None and len(s1.df) >= 4:
+                                    closes[r.symbol] = s1.df["close"].iloc[-4:].tolist()
+                                s5 = hub.get(r.symbol, "5m")             # v3.7.2: last completed 5-minute close
+                                if s5 is not None and len(s5.df) >= 2:
+                                    c5s[r.symbol] = float(s5.df["close"].iloc[-2])
+                            for e in armed.update(mine, closes, tu.timestamp(), None, c5s):
+                                key = (e["symbol"], e["name"])
+                                if e["stage"] == "triggered":
+                                    rr_ = next((x for x in mine if x.symbol == e["symbol"]), None)
+                                    row = log._add(ts=t, symbol=e["symbol"], asset="crypto" if "/" in e["symbol"]
+                                                   else "stock", mode="intraday", source="alert",
+                                                   signal=f"⚡ crossing {e['name']}", side=int(e["side"]),
+                                                   confidence="", entry=e["price"],
+                                                   **{**(log._context(rr_, "intraday", None) if rr_ is not None
+                                                         else {}), "stage": "triggered", "ego": round(e["ego"], 1)})
+                                    trig_rows[key] = row
+                                elif e["stage"] in ("confirmed", "failed") and key in trig_rows:
+                                    trig_rows.pop(key)["stage"] = e["stage"]
+                        except Exception as ex:  # noqa: BLE001
+                            errors[f"armed: {ex}"[:120]] = errors.get(f"armed: {ex}"[:120], 0) + 1
+                    if olds:                                 # v6.1: same moment under v3.1.1 / v3.2 (actions only)
+                        held_ = [(r, r.act_i, r.late) for r in mine]
+                        try:
+                            for nm, lg in olds.items():
+                                for r, _a, _l in held_:
+                                    sh = (r.act_shadow or {}).get(nm)
+                                    r.act_i = sh if sh is not None else _a
+                                    r.late = r.late_old if r.act_i_old is not None else _l
+                                k0 = len(lg.rows)
+                                lg.consider(mine, hub, trend_horizon, None)
+                                for row in lg.rows[k0:]:
+                                    row["logic"] = nm
+                                    for c in ("squeeze", "base_bars", "tests", "higher_lows", "base_buy_pct",
+                                              "vol_dryup", "bo_vol"):
+                                        row[c] = np.nan
+                        finally:
+                            for r, _a, _l in held_:
+                                r.act_i, r.late = _a, _l
+                except Exception as ex:  # noqa: BLE001
+                    k_ = f"skipped {d} {t.strftime('%H:%M')} ({type(ex).__name__}: {ex})"[:120]
+                    k_ = k_ if len(errors) < 200 else f"skipped moments ({type(ex).__name__})"
+                    errors[k_] = errors.get(k_, 0) + 1
+                    clock.set_sim(None)
+                    continue
                 n += 1
     finally:
         clock.set_sim(None)
         scanner.COMPARE_OLD = False
-    rows = log.rows + ([r for r in old.rows if r.get("mode") == "intraday"] if old is not None else [])
+    rows = log.rows + [r for lg in olds.values() for r in lg.rows if r.get("mode") == "intraday"]
     return rows, n, time.time() - t0, errors
 
 
@@ -558,8 +648,11 @@ class _FullHub:
         return _Frame(df) if df is not None else None
 
 
-def score(rows, data, horizons, slippage_bp):
-    """Score with the live scoring code, then subtract the round-trip slippage."""
+def score(rows, data, horizons, slippage_bp, cost_contract=0.0, delta=0.5):
+    """Score with the live scoring code, then subtract the round-trip cost.
+    v6.1.3: cost_contract > 0 = $ per option contract (round trip, e.g. $2.16 = $0.08 fees + $1 fill each way). A
+    contract moves about 100 × delta $ per $1 of stock, so the cost is that many $ of stock move: as a % of each
+    signal's own price. Crypto (no options) keeps slippage_bp. The round-trip % used is logged as cost_rt."""
     log = _mem_log(horizons)
     log.rows = rows
     # results are only filled in where the data actually reaches (never past the last downloaded candle)
@@ -569,8 +662,14 @@ def score(rows, data, horizons, slippage_bp):
         log.update(_FullHub(data))
     finally:
         clock.set_sim(None)
-    cost = 2 * slippage_bp / 100.0                         # % per round trip
+    cost_bp = 2 * slippage_bp / 100.0                      # % per round trip
     for r in rows:
+        cost = cost_bp
+        en_ = r.get("entry")
+        if (cost_contract and cost_contract > 0 and delta > 0 and "/" not in str(r.get("symbol", ""))
+                and en_ is not None and np.isfinite(en_) and en_ > 0):
+            cost = cost_contract / (100.0 * delta * float(en_)) * 100.0
+        r["cost_rt"] = round(cost, 5)
         for h in horizons:
             v = r.get(f"ret_{h}")
             if v is not None and np.isfinite(v):
@@ -605,16 +704,26 @@ def _run_key(settings, cfg, syms):
     from . import actions
     actions.configure(cfg)
     blob = _json.dumps(dict(s=syms, step=settings.step_min, h=settings.horizons, th=settings.trend_horizon,
-                            win=list(getattr(settings, "windows", []) or []),
+                            win=list(getattr(settings, "windows", []) or []), tape=bool(getattr(settings, "tape", False)),
                             rules=actions.RULES, z=[cfg.get(k) for k in ("zone_alerts", "zone_confidence",
                                                                          "zone_alert_min_strength",
                                                                          "zone_alert_cooldown_min",
                                                                          "alert_score", "alerts_direction")],
-                            v=BACKTEST_VERSION), sort_keys=True, default=str)
+                            v=BACKTEST_VERSION, app=_app_version()), sort_keys=True, default=str)
     return hashlib.sha1(blob.encode()).hexdigest()[:12]
 
 
-BACKTEST_VERSION = 11         # bump when results would differ, so old saved weeks aren't reused
+BACKTEST_VERSION = 14         # bump when results would differ, so old saved weeks aren't reused
+
+
+def _app_version() -> str:
+    """v5.5: the app version is part of the key too, so an update never reuses weeks replayed by older code
+    (before 5.5, the same dates after an update could quietly come back from the old run)."""
+    try:
+        from ..version import VERSION
+        return str(VERSION)
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def run(settings: Settings, provider, groups, cfg, data_dir: Path, out_csv: Path, progress=None, log=None,
@@ -676,6 +785,7 @@ def run(settings: Settings, provider, groups, cfg, data_dir: Path, out_csv: Path
         log("Getting past candles (cached after the first run)…")
     from .macro import MACRO_SYMS
     macro_syms = [s for s in MACRO_SYMS if s not in allsyms]
+    download._stop = str(stop_file) if stop_file else ""     # v5.7: Stop is checked during the download
     try:
         download(provider, allsyms, settings.start, settings.end, data_dir,
                  progress=(lambda i, n: progress("download", i, n)) if progress else None, log=log, extra=macro_syms)
@@ -687,6 +797,33 @@ def run(settings: Settings, provider, groups, cfg, data_dir: Path, out_csv: Path
                  progress=(lambda i, n: progress("download", i, n)) if progress else None, log=log)
     has_crypto = any("/" in s for s in syms)
     days = calendar_days(settings.start, settings.end) if has_crypto else trading_days(settings.start, settings.end)
+    cfg = dict(cfg, bt_tape=bool(getattr(settings, "tape", False)))   # v6.3: replay workers read this
+    tape_info = {}
+    if getattr(settings, "tape", False):                  # v6.3: the trade tape, as 5-second buckets
+        key_, sec_ = getattr(provider, "key", ""), getattr(provider, "secret", "")
+        feed_ = str(getattr(getattr(provider, "feed", None), "value", getattr(provider, "feed", ""))).lower()
+        if not (key_ and sec_):
+            if log:
+                log("Tape: needs Alpaca keys (demo data has no tape); replaying without it")
+        else:
+            if feed_ and feed_ != "sip" and log:
+                log("Tape: your Alpaca feed is IEX, not SIP; the tape download asks for SIP and may be refused")
+            from . import tape_hist as TH
+            tdays = trading_days(settings.start, settings.end)
+            try:
+                tape_info = TH.download(Path(data_dir) / "tape", [s for s in syms if "/" not in s], tdays, key_, sec_,
+                                        log=log or (lambda m: None),
+                                        progress=(lambda i, n: progress("tape", i, n)) if progress else (lambda i, n: None),
+                                        stop_file=str(stop_file) if stop_file else None,
+                                        detail=_throttled(lambda f, t: progress("tape_pct", int(f * 1000), 1000, text=t))
+                                        if progress else (lambda f, t: None))
+            except Exception as e:  # noqa: BLE001
+                tape_info = {"tape_error": str(e)[:200]}
+                if log:
+                    log(f"Tape download failed ({str(e)[:120]}); replaying without it")
+            if tape_info.get("tape_failed_n") and log:
+                log(f"Tape: {tape_info['tape_failed_n']} ticker-days failed (first: {tape_info['tape_failed'][:1]}); "
+                    "those replay without tape")
     weeks: dict = {}
     for d in days:
         weeks.setdefault(pd.Timestamp(d).isocalendar()[:2], []).append(d)
@@ -699,6 +836,7 @@ def run(settings: Settings, provider, groups, cfg, data_dir: Path, out_csv: Path
     def wfile(c):
         return run_dir / f"{c[0]}_{c[-1]}.pkl"
     rows, steps, done, errors = [], 0, 0, {}
+    failed: list = []                                         # v5.5.1: weeks that crashed (skipped, not fatal)
     todo = []
     for c in chunks:
         if wfile(c).exists():
@@ -736,11 +874,51 @@ def run(settings: Settings, provider, groups, cfg, data_dir: Path, out_csv: Path
         try:
             futs = {ex.submit(run_chunk, str(data_dir), syms, context, sub_groups, cfg, c, settings.horizons,
                               settings.step_min, settings.trend_horizon, compare,
-                              str(stop_file) if stop_file else None, macro_syms): c for c in todo}
-            for f in as_completed(futs):
+                              str(stop_file) if stop_file else None, macro_syms,
+                              str(run_dir / f"{c[0]}_{c[-1]}.prog")): c for c in todo}
+            pending = set(futs)
+
+            def _fine(just=0):                                # v6.3.5: progress inside the weeks being replayed
+                if not progress:
+                    return
+                part = float(just)
+                for f_ in pending:
+                    c_ = futs[f_]
+                    try:
+                        a_, b_ = (run_dir / f"{c_[0]}_{c_[-1]}.prog").read_text().split()
+                        part += int(a_) / max(1, int(b_))
+                    except Exception:  # noqa: BLE001
+                        pass
+                frac = min(1.0, (done + part) / max(1, len(chunks)))
+                progress("replay_pct", int(frac * 1000), 1000,
+                         text=f"{done + just} of {len(chunks)} week(s) finished, {len(pending)} running")
+
+            def _ready():                                     # v5.7: look up every second, not once per week
+                nonlocal pending
+                while pending:
+                    if stopped():
+                        raise RuntimeError("stopped by you (finished weeks are kept: Run again to continue)")
+                    done_, pending = wait(pending, timeout=1.0, return_when=FIRST_COMPLETED)
+                    _fine(len(done_))
+                    yield from done_
+            for f in _ready():
                 if stopped():
                     raise RuntimeError("stopped by you (finished weeks are kept: Run again to continue)")
-                r, n, _, errs = f.result()
+                try:
+                    r, n, _, errs = f.result()
+                except Exception as ex_:  # noqa: BLE001  — v5.5.1: a failed week is skipped, the rest still export
+                    c_ = futs[f]
+                    failed.append(f"{c_[0]} to {c_[-1]}")
+                    k_ = f"week {c_[0]} to {c_[-1]} failed ({type(ex_).__name__}: {ex_})"[:160]
+                    errors[k_] = errors.get(k_, 0) + 1
+                    logging.getLogger(__name__).error("backtest %s", k_)
+                    if log:
+                        log(f"⚠ Skipped the week of {c_[0]}: {type(ex_).__name__}: {str(ex_)[:120]}. "
+                            "The other weeks continue; Run again later to retry just that week.")
+                    done += 1
+                    if progress:
+                        progress("replay", done, len(chunks))
+                    continue
                 with open(wfile(futs[f]), "wb") as fh:
                     pickle.dump((r, n, errs), fh)
                 for k, v in errs.items():
@@ -760,17 +938,32 @@ def run(settings: Settings, provider, groups, cfg, data_dir: Path, out_csv: Path
                     pr.terminate()
                 except Exception:  # noqa: BLE001
                     pass
+    if stopped():                                        # v5.7: don't start scoring after Stop
+        raise RuntimeError("stopped by you (finished weeks are kept: Run again to continue)")
     if log:
         log(f"Scoring {len(rows):,} signals…")
-    data = load(data_dir, syms)
     rows.sort(key=lambda r: r["time"])
-    score(rows, data, settings.horizons, settings.slippage_bp)
     cols = _mem_log(settings.horizons).cols
+    try:                                     # v5.5.1: the replayed signals are on disk before scoring starts
+        pd.DataFrame(rows, columns=cols).to_csv(Path(out_csv).with_name("backtest_signals_unscored.csv"), index=False)
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).exception("saving unscored signals")
+    data = {}
+    score_failed = ""
+    try:
+        data = load(data_dir, syms)
+        score(rows, data, settings.horizons, settings.slippage_bp, getattr(settings, "cost_contract", 0.0),
+              getattr(settings, "delta", 0.5))
+    except Exception as e:  # noqa: BLE001  — v5.5.1: never lose the replay to a scoring error
+        score_failed = f"{type(e).__name__}: {e}"[:200]
+        logging.getLogger(__name__).exception("scoring")
+        if log:
+            log(f"⚠ Scoring failed ({score_failed[:120]}). The signals are still exported, without results.")
     df = pd.DataFrame(rows, columns=cols)
     tmp = Path(out_csv).with_suffix(".tmp")
     df.to_csv(tmp, index=False)
     os.replace(tmp, out_csv)
-    if cfg.get("bt_save_candles", True) and days:            # v5.3: regular-hours 1-min candles, for 1–5 min studies
+    if cfg.get("bt_save_candles", True) and days and data:            # v5.3: regular-hours 1-min candles, for 1–5 min studies
         try:
             if log:
                 log("Saving the 1-minute candles for later studies…")
@@ -801,8 +994,14 @@ def run(settings: Settings, provider, groups, cfg, data_dir: Path, out_csv: Path
     info = dict(days=len(days), steps=steps, signals=len(df), seconds=time.time() - t_all, symbols=syms,
                 context=context, start=str(days[0]) if days else "", end=str(days[-1]) if days else "",
                 windows=list(getattr(settings, "windows", []) or []),
-                slippage_bp=settings.slippage_bp, errors=errors, compare=compare, run_key=key,
-                error_rate=sum(errors.values()) / max(1, steps * len(syms)))
+                slippage_bp=settings.slippage_bp, cost_contract=getattr(settings, "cost_contract", 0.0),
+                tape=bool(getattr(settings, "tape", False)), **tape_info, errors=errors, compare=compare, run_key=key,
+                error_rate=sum(errors.values()) / max(1, steps * len(syms)),
+                failed_weeks=failed, partial=bool(failed or score_failed), score_failed=score_failed,
+                skipped_moments=sum(v for k, v in errors.items() if k.startswith("skipped")))
+    if failed and log:
+        log(f"⚠ PARTIAL results: {len(failed)} of {len(chunks)} weeks failed ({', '.join(failed[:6])}"
+            + ("…" if len(failed) > 6 else "") + "). Everything else is in the export.")
     return df, info
 
 

@@ -53,16 +53,26 @@ def step_for(price: float) -> float:
 
 def add(fp: dict, signed: list, keep: int = 1500) -> None:
     """fp = {"day", "step", "candles": {minute_epoch: dict | Frozen}}. signed = [(ts, price, size, sign)]."""
-    good = [(t, p, sz, sg) for t, p, sz, sg in signed if p == p and sg]
-    if not good:
+    if not signed:
+        return
+    n = len(signed)
+    add_arrays(fp, np.fromiter((getattr(t[0], "value", 0) for t in signed), dtype=np.int64, count=n),
+               np.fromiter((t[1] for t in signed), dtype=float, count=n),
+               np.fromiter((t[2] for t in signed), dtype=float, count=n),
+               np.fromiter((t[3] or 0 for t in signed), dtype=float, count=n), keep)
+
+
+def add_arrays(fp: dict, ns, px, size, sgn, keep: int = 1500) -> None:
+    """v5.7: the same, from arrays (time ns, price, size, side)."""
+    ok = (px == px) & (sgn != 0)
+    if not ok.any():
         return
     st, cs = fp["step"], fp["candles"]
-    n = len(good)
-    sec = np.fromiter((getattr(t, "value", 0) // 1_000_000_000 for t, _p, _s, _g in good), dtype=np.int64, count=n)
+    sec = ns[ok] // 1_000_000_000
     k = sec // 60 * 60
-    ri = np.rint(np.fromiter((g[1] for g in good), dtype=float, count=n) / st).astype(np.int64)
-    sz = np.fromiter((g[2] for g in good), dtype=float, count=n)
-    side = np.fromiter((0 if g[3] > 0 else 1 for g in good), dtype=np.int64, count=n)
+    ri = np.rint(px[ok] / st).astype(np.int64)
+    sz = size[ok].astype(float)
+    side = np.where(sgn[ok] > 0, 0, 1).astype(np.int64)
     k0, r0 = int(k.min()), int(ri.min())
     span = int(ri.max()) - r0 + 1
     comp = (((k - k0) // 60) * span + (ri - r0)) * 2 + side
