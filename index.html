@@ -291,8 +291,8 @@ html { scroll-behavior: smooth; }
     </div>
     <div class="tool">
       <h3>Win-probability model</h3>
-      <p>A ridge logistic regression written from scratch in NumPy (Newton's method), retrained on the growing signal log to estimate the odds a signal pays within an hour.</p>
-      <p class="decision">Walk-forward tested: trained on earlier signals, tested on later ones, never a random split. Latest: AUC 0.587 on 16,000+ unseen signals; the top fifth paid 43% vs 27% for the bottom fifth.</p>
+      <p>A ridge logistic regression I wrote from scratch in NumPy. It ranks each signal by how likely it is to hit its target within an hour, and it's retrained as the signal log grows.</p>
+      <p class="decision">Tested only on signals it had never seen (walk-forward, never a random split): the signals it ranked highest hit their target 1.6× as often as the ones it ranked lowest (43% vs 27%, against a 33% average).</p>
     </div>
     <div class="tool">
       <h3>Guardrails against fooling myself</h3>
