@@ -1,18 +1,19 @@
 # EGO STRIKE: code samples
 
-These are selected modules from EGO STRIKE, a ~41,000-line Python trading-research platform. They cover the modeling, backtesting and analytics layers. The EGO scoring rules, signal logic, trained model weights and broker integrations are kept private. The full platform can be walked through in an interview.
+These are selected modules from EGO STRIKE, a Python trading-research platform. They cover the modeling, backtesting and analytics layers. The EGO scoring rules, signal logic, trained model weights and broker integrations are kept private. The full platform can be walked through in an interview.
 
 Because the signal modules are private, these files are published to be read, not run end to end. `data/demo_provider.py` shows how the app runs without API keys.
 
 ## Modeling: `core/ml.py`
 
-A model of the probability that a signal is a winner one hour later.
+A model of the probability that a signal pays within an hour: it reaches a fair target its way before going two targets against.
 
 - **Ridge logistic regression written from scratch in NumPy**, fitted with Newton's method
 - **Time-based holdout:** trains on earlier signals, tests on later ones, so the score reflects unseen data rather than a random split that leaks the future
 - **Champion–challenger retraining:** a retrained model replaces the current one only if it beats it on the holdout; a first model must beat a coin flip (AUC > 0.52)
 - **Leakage check:** an earlier version found a feature that encoded the logging version rather than the market, and it was removed
-- Reports AUC and top-vs-bottom quintile win rates; gradient boosting was tested and rejected for overfitting
+- Reports AUC and top-vs-bottom quintile win rates on unseen signals
+- **Gradient-boosted-tree challenger (scikit-learn):** every retrain also fits a tree model on the same signals. It takes over only if it beats the logistic model by 0.01 AUC in **both halves** of the unseen signals, so a lucky retrain can't sneak in. If scikit-learn is ever missing, the app falls back to the logistic model saved alongside
 
 ## Backtesting: `core/backtest.py`
 

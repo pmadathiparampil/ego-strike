@@ -46,6 +46,9 @@ class OptionsStats:
     vol_trigger: float = np.nan
     call_wall: float = np.nan
     put_wall: float = np.nan
+    call_wall_flow: float = np.nan        # v5.6.9: walls with today's flow added (Study comparison only)
+    put_wall_flow: float = np.nan
+    zero_gamma_oi: float = np.nan         # v5.6.9: flip from open interest alone (when flow-adjusted)
     abs_gamma: float = np.nan
     key_delta: float = np.nan
     gamma_tilt: float = np.nan          # call gamma / put gamma (>1 = call-heavy)
@@ -74,6 +77,9 @@ class OptionsStats:
     frozen: bool = False                # v3.2: True outside regular hours (levels = last regular-hours values)
     call_oi_k: np.ndarray = field(default_factory=lambda: np.array([]))  # v3.2: call open interest per strike
     call_vol_k: np.ndarray = field(default_factory=lambda: np.array([]))  # v3.2: call volume today per strike
+    call_gex_0d: np.ndarray = field(default_factory=lambda: np.array([]))  # v6.4: the part expiring TODAY, per strike
+    put_gex_0d: np.ndarray = field(default_factory=lambda: np.array([]))
+    share_0d: float = np.nan             # v6.4: share of the gamma within ±1% of price that expires today
     curve_x: np.ndarray = field(default_factory=lambda: np.array([]))
     curve_y: np.ndarray = field(default_factory=lambda: np.array([]))
     error: str = ""
@@ -205,14 +211,29 @@ def compute(chain: pd.DataFrame, spot: float, symbol: str = "", rv20: float = np
     S.charm_notional = float((sign * charm * oi * 100 * spot).sum())
 
     # ---- per strike ----
+    try:                                               # v6.4: contracts expiring today (ET)
+        _ex = c["expiry"]
+        _ex = _ex.dt.tz_localize("America/New_York") if _ex.dt.tz is None else _ex.dt.tz_convert("America/New_York")
+        _ed = _ex.dt.date.to_numpy()
+        z0 = _ed == now.tz_convert("America/New_York").date()
+    except Exception:  # noqa: BLE001
+        z0 = np.zeros(len(K), dtype=bool)
     df = pd.DataFrame({"K": K, "call": np.where(is_call, gex, 0.0), "put": np.where(~is_call, gex, 0.0),
-                       "dn": np.abs(dn), "coi": np.where(is_call, oi, 0.0), "cvol": np.where(is_call, vol, 0.0)})
+                       "dn": np.abs(dn), "coi": np.where(is_call, oi, 0.0), "cvol": np.where(is_call, vol, 0.0),
+                       "c0": np.where(is_call & z0, gex, 0.0), "p0": np.where(~is_call & z0, gex, 0.0)})
     g = df.groupby("K").sum().sort_index()
     S.strikes = g.index.to_numpy(float)
     S.call_gex = g["call"].to_numpy(float)
     S.put_gex = g["put"].to_numpy(float)
     S.call_oi_k = g["coi"].to_numpy(float)
     S.call_vol_k = g["cvol"].to_numpy(float)
+    S.call_gex_0d, S.put_gex_0d = g["c0"].to_numpy(float), g["p0"].to_numpy(float)
+    try:
+        near = np.abs(S.strikes / spot - 1) <= 0.01
+        tot = (np.abs(S.call_gex) + np.abs(S.put_gex))[near].sum()
+        S.share_0d = float((np.abs(S.call_gex_0d) + np.abs(S.put_gex_0d))[near].sum() / tot) if tot > 0 else np.nan
+    except Exception:  # noqa: BLE001
+        S.share_0d = np.nan
     if len(g):
         if g["call"].max() > 0:
             S.call_wall = float(g["call"].idxmax())
@@ -319,6 +340,63 @@ def compute(chain: pd.DataFrame, spot: float, symbol: str = "", rv20: float = np
         side = {1: "bought (ask)", -1: "sold (bid)", 0: "mid"}[t["side"]]
         S.uoa_top = (f"Biggest: {t['label']} · {t['vol']:,} vs OI {t['oi']:,} · {_fmt_money(t['premium'])} "
                      f"premium · last trade {side}")
+    return S
+
+
+_STEADY: dict = {}      # (key, field) → [shown strike, candidate, times the candidate won in a row]
+
+
+def steady(S: "OptionsStats", key: str = "") -> "OptionsStats":
+    """v6.5.9: walls / biggest strike / flip change on the screen only once the change is real. The chain is
+    re-read every few seconds, and when two strikes are close in size the 'top' one swapped back and forth with
+    each read — the label jumped, which looked like a big shift when nothing happened. A new strike now replaces
+    the shown one when it's the top strike in 2 reads in a row, or is clearly bigger (≥ 15%) than the shown
+    strike right now. The flip moves when it has shifted by more than ~0.1% of price or held its new spot for
+    2 reads. The gamma per strike itself is never changed: only which strike gets the label."""
+    try:
+        K = np.asarray(S.strikes, float)
+        if not K.size or not np.isfinite(S.spot):
+            return S
+        cg, pg_ = np.asarray(S.call_gex, float), np.asarray(S.put_gex, float)
+        size = {"call_wall": cg, "put_wall": -pg_, "abs_gamma": np.abs(cg) + np.abs(pg_)}
+        key = key or S.symbol
+        for f, arr in size.items():
+            new = float(getattr(S, f, np.nan))
+            st = _STEADY.get((key, f))
+            if not np.isfinite(new):
+                continue
+            if st is None or not np.isfinite(st[0]) or abs(st[0] / S.spot - 1) > 0.05:
+                _STEADY[(key, f)] = [new, new, 0]
+                continue
+            shown = st[0]
+            if new == shown:
+                st[1], st[2] = shown, 0
+                continue
+            j_new, j_old = np.flatnonzero(K == new), np.flatnonzero(K == shown)
+            v_new = float(arr[j_new[0]]) if j_new.size else np.nan
+            v_old = float(arr[j_old[0]]) if j_old.size else 0.0
+            st[2] = st[2] + 1 if st[1] == new else 1
+            st[1] = new
+            if st[2] >= 2 or not (v_old > 0) or (np.isfinite(v_new) and v_new >= 1.15 * v_old):
+                st[0], st[2] = new, 0
+            else:
+                setattr(S, f, shown)
+        z = float(S.zero_gamma)
+        if np.isfinite(z):
+            st = _STEADY.get((key, "zero_gamma"))
+            if st is None or not np.isfinite(st[0]) or abs(z / st[0] - 1) > 0.001:
+                if st is not None and np.isfinite(st[0]) and abs(z / st[0] - 1) <= 0.01 and \
+                        not (np.isfinite(st[1]) and abs(z / st[1] - 1) <= 0.001):
+                    st[1] = z                               # first read at the new spot: wait for a second
+                    S.zero_gamma = st[0]
+                else:
+                    _STEADY[(key, "zero_gamma")] = [z, z, 0]
+            else:
+                S.zero_gamma = st[0]
+            if np.isfinite(S.zero_gamma) and S.zero_gamma > 0:
+                S.flip_pct = (S.spot / S.zero_gamma - 1) * 100
+    except Exception:  # noqa: BLE001
+        pass
     return S
 
 
@@ -458,6 +536,8 @@ def magnets(K, net, spot, em_pct=None) -> dict:
         out["pin"] = (float(K[i]), float(net[i]))
     pin = out.get("pin", (spot, 0))[0]
     w2 = min(max(2 * em, 0.015), 0.06)
+    inwin = (np.abs(K / spot - 1) <= w2) & peak                # v5.6.9: the yardstick for magnet strength
+    out["ref"] = float(a[inwin].max()) if inwin.any() else float(a.max() if len(a) else 0.0)
     for key, m in (("up", (K > max(pin, spot)) & (K <= spot * (1 + w2))),
                    ("down", (K < min(pin, spot)) & (K >= spot * (1 - w2)))):
         m = m & peak
@@ -468,24 +548,50 @@ def magnets(K, net, spot, em_pct=None) -> dict:
     return out
 
 
+def magnet_strength(v: float, ref: float) -> tuple[str, float]:
+    """v5.6.9: how strong a gamma magnet is: its |gamma| vs the biggest strike within ~2 days' moves.
+    → ('strong' ≥ 60% / 'medium' 30–60% / 'weak' < 30%, share)."""
+    sh = abs(v) / ref if ref and np.isfinite(ref) and ref > 0 else np.nan
+    if not np.isfinite(sh):
+        return "", np.nan
+    return ("strong" if sh >= 0.6 else "medium" if sh >= 0.3 else "weak"), float(min(sh, 1.0))
+
+
+def _mag_tag(v: float, ref: float) -> str:
+    lab, sh = magnet_strength(v, ref)
+    if not lab:
+        return ""
+    return f"<b>{lab}</b> {sh * 100:.0f}%, {_fmt_money(abs(v))}/1%"
+
+
 def magnets_text(mg: dict, spot: float) -> str:
-    """'Pin now 350 · next magnet up 357.50 (+2.3%, beyond today's ±1.4%) · down 340 (−2.7%)'"""
+    """v5.7 wording: a strike where dealers are LONG gamma is a 'magnet' / 'pin' (their hedging pulls price toward
+    it and holds it); one where they're SHORT gamma is a 'fast zone' (their hedging pushes price through it).
+    'Pin now 350 (+0.2%, strong 100%, $1.2B/1%) · next magnet up 357.50 (…) · next fast zone down 340 (…)'.
+    Strength = the strike's gamma vs the biggest strike within ~2 days' moves (strong / medium / weak)."""
     if not mg:
         return ""
     em = mg.get("em", np.nan)
+    ref = mg.get("ref", np.nan)
     bits = []
     if "pin" in mg:
         k, v = mg["pin"]
-        bits.append(f"pin now <b>{k:,.2f}</b> ({(k / spot - 1) * 100:+.2f}%"
-                    + ("" if v > 0 else ", dealers short it: can move fast through it") + ")")
-    for key, word in (("up", "next magnet up"), ("down", "down")):
+        tg = _mag_tag(v, ref)
+        d = (k / spot - 1) * 100
+        if v > 0:
+            bits.append(f"pin now <b>{k:,.2f}</b> ({d:+.2f}%" + (f", {tg}" if tg else "") + ")")
+        else:
+            bits.append(f"fast zone at <b>{k:,.2f}</b> ({d:+.2f}%" + (f", {tg}" if tg else "")
+                        + ": dealers short it, price tends to move through it, not stick)")
+    for key, side in (("up", "up"), ("down", "down")):
         if key in mg:
             k, v = mg[key]
             d = (k / spot - 1) * 100
             tail = (f", beyond today's ±{em:.1f}%: more a multi-day level" if np.isfinite(em) and abs(d) > em else
                     ", within today's implied move")
-            kind = "" if v > 0 else " (a fast zone, not a magnet)"
-            bits.append(f"{word} <b>{k:,.2f}</b> ({d:+.2f}%{tail}){kind}")
+            word = f"next magnet {side}" if v > 0 else f"next fast zone {side}"
+            tg = _mag_tag(v, ref)
+            bits.append(f"{word} <b>{k:,.2f}</b> ({d:+.2f}%" + (f", {tg}" if tg else "") + f"{tail})")
     return " · ".join(bits)
 
 
