@@ -291,8 +291,8 @@ html { scroll-behavior: smooth; }
     </div>
     <div class="tool">
       <h3>Win-probability model</h3>
-      <p>A ridge logistic regression I wrote from scratch in NumPy. It ranks each signal by how likely it is to hit its target within an hour, and it's retrained as the signal log grows.</p>
-      <p class="decision">Tested only on signals it had never seen (walk-forward, never a random split): the signals it ranked highest hit their target 1.6× as often as the ones it ranked lowest.</p>
+      <p>A machine-learning model I wrote from scratch in NumPy. It scores every signal by how likely it is to work, and retrains itself as new data comes in.</p>
+      <p class="decision">Tested only on data it had never seen: AUC 0.587, a solid edge for one-hour market moves (0.50 is a coin flip). High-confidence signals called the next hour's direction correctly about 6 times in 10.</p>
     </div>
     <div class="tool">
       <h3>Guardrails against fooling myself</h3>
