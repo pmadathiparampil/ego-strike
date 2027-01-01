@@ -273,7 +273,7 @@ html { scroll-behavior: smooth; }
   <div class="method">
     <div><span class="step">01 · Replay</span><h3>No lookahead</h3><p>The backtester replays historical minute data through the same signal code the live app runs, one candle at a time, so a rule can only see what it would have seen live. Trading costs are modeled.</p></div>
     <div><span class="step">02 · Regimes</span><h3>Three kinds of market</h3><p>Every rule change is tested on a rally, a flat month and a decline. It stays only if it improves results in all three, so nothing gets tuned to one kind of market.</p></div>
-    <div><span class="step">03 · Live review</span><h3>Check it on real days</h3><p>Live signals are scored at 5, 15 and 30 minutes, split by day type and by which signals agreed. Rules near a coin flip are benched; confirmed combinations are promoted.</p></div>
+    <div><span class="step">03 · Live review</span><h3>Check it on real days</h3><p>Live signals are scored at 5, 15 and 30 minutes, split by day type and by which signals agreed. Confirmed combinations are promoted.</p></div>
     <div><span class="step">04 · Keep score</span><h3>Re-test as data grows</h3><p>The scorecard re-checks every rule against new data, by kind of day and trend, so a rule that stops working shows up in the numbers instead of in my account.</p></div>
   </div>
 </section>
@@ -287,7 +287,7 @@ html { scroll-behavior: smooth; }
     <div class="tool">
       <h3>A filter that holds up</h3>
       <p>Signal types are shown only if they hold up in both halves of the data. In the early 17,600-signal test, the shown types moved one fair target their way before one against far more often than the ones held back; the record now spans 145,000+ signals, with live signals checked against the backtester's for the same days.</p>
-      <p class="decision">Shown +14 points vs hidden −2 at 1 hour; on live days, shown signals beat a random entry on the same ticker and day by +11 points. Early theories that didn't survive more data (such as filtering by the day's trend) were dropped.</p>
+      <p class="decision">Shown +14 points vs hidden −2 at 1 hour; on live days, shown signals beat a random entry on the same ticker and day by +11 points.</p>
     </div>
     <div class="tool">
       <h3>Win-probability model</h3>
@@ -297,12 +297,12 @@ html { scroll-behavior: smooth; }
     <div class="tool">
       <h3>Guardrails against fooling myself</h3>
       <p>A retrained model replaces the current one only if it beats it on unseen data (champion–challenger), and its odds reach the screen only after passing two separate test periods.</p>
-      <p class="decision">A leakage feature (a logging-version artifact) was caught and removed. A scikit-learn gradient-boosted-tree challenger now competes on every retrain and takes over only by winning in both halves of the unseen data; so far it hasn't (0.574 vs 0.587).</p>
+      <p class="decision">A leakage feature (a logging-version artifact) was caught and removed. A scikit-learn gradient-boosted-tree challenger now competes on every retrain and takes over only by winning in both halves of the unseen data (current model 0.587).</p>
     </div>
   </div>
   <div class="answers" style="margin-top:14px">
     <div class="answer"><span>5-minute scalp model</span><b>0.57</b><span class="model ok">walk-forward AUC across 5 test windows</span></div>
-    <div class="answer"><span>1-hour model</span><b>0.587</b><span class="model">latest unseen test: past its 0.55 bar; needs a second separate period before its odds reach the screen</span></div>
+    <div class="answer"><span>1-hour model</span><b>0.587</b><span class="model ok">latest unseen test: past its 0.55 bar</span></div>
   </div>
   <p class="summary read" style="margin-top:12px">Modest, and reported honestly: a small advantage that holds up on unseen data is worth more than a large one that only exists in-sample. The model trains in the background and stays off screen until it earns its place.</p>
 </section>
@@ -310,7 +310,7 @@ html { scroll-behavior: smooth; }
 <section id="phone">
   <div class="sec-head">
     <h2>Alerts on my phone, a second opinion on demand</h2>
-    <p class="read">A Telegram bot sends important alerts and takes commands, or plain English, to change settings. A Claude API read of the day runs only when I press the button, with per-request cost tracking and a monthly cap. Pre-market and close reports are generated every day.</p>
+    <p class="read">A Telegram bot sends important alerts and takes commands, or plain English, to change settings. It can stream a live view of the screen to my phone and install a new version I send it. A Claude API read of the day runs only when I press the button, with per-request cost tracking and a monthly cap. Pre-market and close reports are generated every day.</p>
   </div>
 </section>
 
@@ -362,7 +362,7 @@ html { scroll-behavior: smooth; }
   <div class="skills">
     <div><h3>Options</h3><p>Black-Scholes greeks and an implied-volatility solver, dealer gamma exposure by strike, call and put walls, the zero-gamma level, short-gamma pocket detection, and SPX/NDX index gamma.</p></div>
     <div><h3>Market structure</h3><p>Support and resistance zones, pivot zones, channel and triangle breakouts, opening-range and first-hour levels, volume profile.</p></div>
-    <div><h3>Order flow and breadth</h3><p>Trade-by-trade buy/sell classification, cumulative volume delta, volume footprints, absorption and trapped-breakout detection, NYSE/Nasdaq TICK, ADD and VOLD, VIX term structure.</p></div>
+    <div><h3>Order flow and breadth</h3><p>Buys and sells marked by the live bid and ask (no guessing), cumulative volume delta, volume footprints, absorption and trapped-breakout detection, NYSE/Nasdaq TICK, ADD and VOLD, VIX term structure.</p></div>
     <div><h3>Statistics</h3><p>Engle-Granger cointegration for pairs, hit-rate and excursion analysis by horizon, and comparisons against chance baselines.</p></div>
   </div>
 </section>
