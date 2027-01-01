@@ -1,4 +1,4 @@
-# EGO STRIKE · Feature audit (v5.8)
+# EGO STRIKE · Feature audit (v5.8; now on v7)
 
 > Every part of the platform, what it does, what it costs to run, and what the data says about it.
 > Signals have to earn their place on screen: nothing here is trusted because it sounds right.
