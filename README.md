@@ -29,6 +29,10 @@ Selected modules are in [`screener/`](screener/), with a guide to each file in [
 - **Backtesting:** event-driven replay through the live signal code with no lookahead, scored after costs (`core/backtest.py`)
 - **Options analytics:** Black-Scholes greeks, dealer gamma exposure and zero-gamma levels (`options/`)
 - **Quant and order flow:** pairs z-scores, GARCH(1,1), footprints and cumulative volume delta (`core/`)
+- **Bid/ask order flow:** trade marking by the live bid and ask with no guessing, the Flow box, and session restore with a missed-trade fill (`core/trade_sides.py`, `core/flow_box.py`, `core/session_store.py`)
+- **Closing imbalance and index changes:** a watcher that parses public feeds for the 3:50 PM imbalance and S&P index additions and deletions (`core/close_watch.py`)
+- **Phone and platform:** the Telegram client with a live view (`core/telegram.py`), and the installer with versioned updates and rollback (`appinstall.py`, `updater.py`)
+- **Tests:** `pytest` tests for the public modules (`tests/`)
 
 **Kept private:** the EGO scoring rules, signal logic, trading strategies, trained model weights and training data, broker integrations and the desktop UI. The full platform can be walked through in an interview.
 

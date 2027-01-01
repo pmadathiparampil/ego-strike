@@ -190,7 +190,7 @@ html { scroll-behavior: smooth; }
   <div class="wrap">
     <p class="eyebrow"><a href="https://pmadathiparampil.github.io/">← All projects</a> · Personal project · 2026</p>
     <h1 class="brand"><img src="images/logo.png" alt="" class="logo">EGO STRIKE</h1>
-    <p class="lede read">It started as my own Bloomberg-style screen: charts to watch while I traded from my phone. It grew into a desktop trading-research platform that streams real-time stock, options, index, futures and crypto data, scans a watchlist for rule-based setups, scores every setup with EGO, a proprietary −100 to +100 conviction score, and logs every signal with its context and what price did afterwards, so every rule can be tested against data instead of trusted.</p>
+    <p class="lede read">It started as me just wanting to be able to watch charts and price action while I looked at trades on my phone. It grew into a desktop trading-research platform that streams real-time stock, options, index, futures and crypto data, scans a watchlist for rule-based setups, scores every setup with EGO, a proprietary −100 to +100 conviction score, and logs every signal with its context and what price did afterwards, so every rule can be tested against data instead of trusted.</p>
     <div class="links">
       <a class="btn primary" href="#screens">Screenshots</a>
       <a class="btn" href="https://github.com/pmadathiparampil/ego-strike/tree/main/screener">Code on GitHub</a>
@@ -377,8 +377,12 @@ html { scroll-behavior: smooth; }
     <div class="tool"><h3><a href="https://github.com/pmadathiparampil/ego-strike/blob/main/screener/core/backtest.py">core/backtest.py</a></h3><p>The no-lookahead replay engine, parallel backtest chunks, slippage-adjusted scoring and summaries.</p></div>
     <div class="tool"><h3><a href="https://github.com/pmadathiparampil/ego-strike/tree/main/screener/options">options/</a></h3><p>Black-Scholes greeks in NumPy, dealer gamma exposure, zero-gamma level and call/put walls from a raw chain.</p></div>
     <div class="tool"><h3><a href="https://github.com/pmadathiparampil/ego-strike/tree/main/screener/core">core/ analytics</a></h3><p>Pairs z-scores and GARCH(1,1), volume footprints, cumulative volume delta, the signal scorecard, indicators and the market calendar.</p></div>
+    <div class="tool"><h3><a href="https://github.com/pmadathiparampil/ego-strike/blob/main/screener/core/trade_sides.py">Bid/ask order flow</a></h3><p>Trades marked only at the bid or ask (no guessing), the Flow box, and session restore with a missed-trade fill.</p></div>
+    <div class="tool"><h3><a href="https://github.com/pmadathiparampil/ego-strike/blob/main/screener/core/close_watch.py">core/close_watch.py</a></h3><p>Watches public feeds for the 3:50 PM closing imbalance and S&amp;P index additions and deletions, and parses them.</p></div>
+    <div class="tool"><h3><a href="https://github.com/pmadathiparampil/ego-strike/blob/main/screener/updater.py">Phone and installer</a></h3><p>The Telegram client with a live screen view, and the installer with versioned updates and rollback.</p></div>
+    <div class="tool"><h3><a href="https://github.com/pmadathiparampil/ego-strike/tree/main/tests">tests/</a></h3><p>pytest tests for the public modules: bid/ask marking, the Flow box, the missed-trade fill, the parsers and Black-Scholes.</p></div>
     <div class="tool"><h3><a href="https://github.com/pmadathiparampil/ego-strike/tree/main/screener/data">data/</a></h3><p>A swappable data-provider interface and a demo provider that runs without API keys.</p></div>
-    <div class="tool"><h3>Kept private</h3><p>The EGO scoring rules, signal logic, trained model weights and training data, broker integrations and the desktop UI. Happy to walk through them in an interview.</p></div>
+    <div class="tool"><h3>Kept private</h3><p>The EGO scoring rules, signal logic, trading strategies, trained model weights and training data, broker integrations and the desktop UI. Happy to walk through them in an interview.</p></div>
   </div>
 </section>
 
