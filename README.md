@@ -4,7 +4,7 @@
 
 <br clear="left">
 
-It started as my own Bloomberg-style screen: charts to watch while I traded from my phone. It grew into something much bigger.
+It started as me just wanting to be able to watch charts and price action while I looked at trades on my phone. It grew into something much bigger.
 
 A real-time trading research platform in Python (pandas, NumPy, scikit-learn, PySide6, SQLite, multiprocessing). It streams stock, options, index, futures and crypto data, scans a watchlist for rule-based setups, scores each one with EGO (a proprietary −100 to +100 conviction score), reads dealer positioning from raw option chains, and logs every signal with ~300 fields of context. That way every rule gets tested against data instead of being trusted.
 
