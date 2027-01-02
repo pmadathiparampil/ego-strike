@@ -16,9 +16,11 @@
 |---|---|---|---|
 | **Real-time feeds** | Alpaca SIP (every US stock trade) and OPRA (options), Charles Schwab (indexes, futures, breadth), Coinbase (BTC), Finnhub (news), FRED (macro), SEC EDGAR (filings) | Own threads | 🟢 |
 | **Trade processing** | Every print marked against the live bid and ask (at or above the ask = buy, at or below the bid = sell, in between or dark = no side), rolled into candles, footprints and session delta in time-boxed ~10 ms slices so the window never waits on a burst | ~8% of window time | 🟢 |
+| **Live option trades** | Option trades for the focused ticker and the main index products stream in within about a second over OPRA; other tickers are polled, and polling takes over automatically if the stream goes quiet | Own thread | 🟢 |
 | **Charts** | Live candles, footprint cells and per-candle buy − sell delta, VWAP bands, zones, key levels, channels, gamma levels and dark-pool levels; each chart keeps its own settings, with one "All charts" switch to change every chart at once | ~10% (the largest) | 🟢 |
 | **Drawing tools** | Horizontal lines, trend lines and resizable boxes, saved per ticker and shown on every chart of that ticker | Negligible | 🟢 |
 | **Clean labels** | Chart labels are placed so they never overlap each other or cover the live candle and price | Negligible | 🟢 |
+| **Freeze and crash guards** | Closing and update restarts hand the signal-log export to a separate process, repeated time-zone conversions are cached, chart items are removed safely from under the mouse, and the stall log names the busy thread | Negligible | 🟢 |
 | **Priority lane** | Charts and prices first; alerts, the signal log and reports wait for a free moment (≤ ~10 s). A stall log records anything that still freezes | Negligible | 🟢 |
 | **Separate processes** | The Study, the ML retraining, CSV exports and backtest workbooks run outside the window, at low priority | 0% | 🟢 |
 | **Session restore** | A restart (including after an update) restores the day's order flow and fills in the trades missed while closed | Negligible | 🟢 |
@@ -37,6 +39,9 @@
 | **Winners list** | Only signal types that beat "the other way" in **both halves** of the data reach the screen; everything else is still logged | 🔵 Shown **+14 pts** vs hidden **−2** at 1 hour |
 | **Base-rate check** | Each signal is compared with a random entry on the same ticker and day, so a rally can't flatter longs | 🔵 Shown signals beat it by **+11 pts**, longs and shorts |
 | **Confidence grades** | High / Medium / Low on every setup | 🔵 High beats Low by **+10.6 pts** at 1 hour |
+| **1:1 re-check** | Every signal type is re-graded weekly on a symmetric test: a target and a stop of the same size, first touch within the hour, re-fires counted once, and regular hours only for stocks. Types that hold up in both halves come back on trial | 🔵 Re-checked weekly |
+| **Scanner column re-test** | Before low-value scanner columns are hidden, and weekly, each is re-tested against the 1:1 result in both halves, rebuilt from candles with no lookahead | 🟢 |
+| **S&P / Nasdaq row** | One scanner row for the S&P 500 and the Nasdaq-100; one click opens their charts | 🟢 |
 | **Hold rule (no flip-flops)** | A label changes only after the new one holds 5 minutes; the same ticker can't flip direction within 10 minutes | 🟢 |
 | **Live 15-minute read** | "Uptrend looks over", "downtrend starting" while the 15-minute candle is still forming; top and bottom calls are tagged with whether the 15-minute backs them | 🟢 Being measured |
 | **Alerts** | Pop-ups for shown signals, Current level breaks, strong gamma pockets and 15-minute turns; today's list survives a restart | 🟢 |
@@ -59,6 +64,7 @@
 |---|---|---|
 | **Options analytics from raw chains** | Black-Scholes greeks and implied-vol solver (NumPy, no SciPy), dealer gamma by strike, call / put walls, zero-gamma flip, vanna and charm, SPX / NDX index gamma | 🟢 |
 | **Pull / Push read** | Plain-language dealer map, rebuilt live: *Pulled to* (long-gamma strikes), *Pushed away* (short-gamma strikes, next stop), live vanna drift when IV falls, the 2–4 PM charm pin, levels whose pull is spent | 🟢 |
+| **Options flow and gamma additions (added Jan 2027)** | Option trades marked bought / sold, assumed vs seen gamma, a combined S&P / Nasdaq map, a gamma breakdown by product, strength shading, squeeze stages, sweep and burst alerts, pin / grind zones | 🟡 Logged, being tested |
 | **One strength scale** | Every strike, wall and pocket is strong / medium / weak against the biggest strike within ~2 days' moves, everywhere in the app | 🟢 |
 | **Gamma × signals** | Which setups pay for option buyers by regime | 🔵 Shown signals in long gamma: **+26 pts**, ~**+7%** estimated on a 7-day contract |
 | **Dealer-map scorecard** | Each morning's map graded after the close: pulls reached, fast-zone breaks and their run, the 2 PM pin | 🟢 Grading |
@@ -85,6 +91,8 @@
 | **The Study** | 22 sections in a background process: winners list, base rate, confidence, gamma regime × setup, level touches by touch number, squeeze-zone grading, exit plans and entry timing replayed on 1-minute candles | 🟢 |
 | **Exit replay** | Eight exit plans replayed minute by minute per setup style and gamma regime | 🔵 Hold-60-min beat take-first-target (~+2.3% vs +0.5% est.) |
 | **Win-probability model** | Ridge logistic regression from scratch in NumPy, walk-forward tested, with a scikit-learn gradient-boosted-tree challenger on every retrain | 🔵 AUC **0.587** on 16,000+ unseen signals; high-confidence calls right **62%** over 338 days, **57–62%** on live days |
+| **Bitcoin signals** | 26,000+ Bitcoin signals over 14 months on the 1:1 test, with targets scaled to Bitcoin's daily range | 🔵 Two types passed both halves and are on trial |
+| **New weekly studies** | A gamma level study and a study of the readings logged with every signal (both added Jan 2027) | 🟡 Collecting |
 | **Signal log** | SQLite, ~300 fields per signal, results filled in from 1 minute to 5 days; signals older than 60 days archived automatically | 🟢 |
 
 ---
@@ -98,6 +106,8 @@
 | **Closing imbalance** | A countdown at the top of the chart from 3:40 PM ET, then the market-on-close imbalance numbers as soon as they're published, with a phone alert and a daily log | 🟢 |
 | **Index changes** | S&P index additions and deletions as they're announced, with reminders on the day they take effect | 🟢 |
 | **Market regime and macro** | Month / week / day regime, VIX term structure, rates and credit; logged with every signal so it can be tested | 🟡 Context |
+| **Oil and gold** | WTI crude and gold futures as tickers, with contract rolls handled automatically | 🟢 |
+| **Short squeeze watch** | Short-interest context on the Financials card | 🟡 Context |
 | **Financials (SEC EDGAR)** | Company filings for longer-term holds | 🟢 |
 
 ---

@@ -169,11 +169,36 @@ def _dst_bounds():
     return _DST
 
 
+_ETP_CACHE: dict = {}
+
+
 def et_parts(index):
     """(minutes since midnight ET, day number in ET) for a UTC DatetimeIndex — same as converting to
-    America/New_York, but fast."""
+    America/New_York, but fast. v7.8: the same candles are converted again and again by the chart, levels and
+    indicators every refresh (a freeze-log regular), so recent answers are kept (keyed on the length, the first and
+    last time and a sample of the times in between; copies are returned, so callers can't change the cache)."""
     import numpy as _np
     ns = pd.DatetimeIndex(index).as_unit("ns").asi8
+    n = len(ns)
+    if n >= 256:
+        step = max(1, n // 128)
+        key = (n, int(ns[0]), int(ns[-1]), int(ns[::step].sum()))
+        hit = _ETP_CACHE.get(key)
+        if hit is not None:
+            return hit[0].copy(), hit[1].copy()
+        mins, day = _et_parts_raw(ns)
+        try:                                    # several threads use this: a lost cache entry is harmless
+            if len(_ETP_CACHE) >= 96:
+                _ETP_CACHE.pop(next(iter(_ETP_CACHE)), None)
+            _ETP_CACHE[key] = (mins, day)
+        except (RuntimeError, StopIteration):
+            pass
+        return mins.copy(), day.copy()
+    return _et_parts_raw(ns)
+
+
+def _et_parts_raw(ns):
+    import numpy as _np
     st, en = _dst_bounds()
     i = _np.searchsorted(st, ns, side="right") - 1
     j = _np.searchsorted(en, ns, side="right") - 1
